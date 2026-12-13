@@ -1,0 +1,69 @@
+# EAAI testbed: two tanks (two PLCs), one HMI, an engineering workstation (EWS)
+# used by the response engine, and an attacker host. All traffic stays on the
+# isolated bridge network "eaai-ot"; nothing is published to the VM's ports.
+name: eaai
+
+x-common: &common
+  image: eaai-testbed:0.1   # built once by the run scripts with "docker build"
+  volumes:
+    - ${RUN_DIR:-./runs/dev}:/runs
+    - ./control:/control
+  environment: &env
+    SEED: ${SEED:-1}
+    RUN_DIR: /runs
+    CONTROL_DIR: /control
+  user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+  sysctls:
+    net.ipv4.ip_unprivileged_port_start: 0   # lets the non-root PLC listen on 502
+  restart: "no"
+
+services:
+  plc1:
+    <<: *common
+    command: ["python", "plc.py"]
+    environment:
+      <<: *env
+      PLC_NAME: plc1
+    networks:
+      ot: {ipv4_address: 10.77.0.11}
+
+  plc2:
+    <<: *common
+    command: ["python", "plc.py"]
+    environment:
+      <<: *env
+      PLC_NAME: plc2
+    networks:
+      ot: {ipv4_address: 10.77.0.12}
+
+  hmi:
+    <<: *common
+    command: ["python", "hmi.py"]
+    environment:
+      <<: *env
+      PLC_HOSTS: plc1,plc2
+      MAINT_PER_HOUR: ${MAINT_PER_HOUR:-2}
+    depends_on: [plc1, plc2]
+    networks:
+      ot: {ipv4_address: 10.77.0.20}
+
+  ews:
+    <<: *common
+    networks:
+      ot: {ipv4_address: 10.77.0.30}
+
+  attacker:
+    <<: *common
+    networks:
+      ot: {ipv4_address: 10.77.0.66}
+
+networks:
+  ot:
+    name: eaai-ot
+    driver: bridge
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.name: br-eaai-ot
+    ipam:
+      config:
+        - subnet: 10.77.0.0/24

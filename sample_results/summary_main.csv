@@ -1,0 +1,6 @@
+policy,pst_kind,hazard_s_mean,hazard_s_ci95,unserved_mm_mean,unserved_mm_ci95,hmi_lost_s_mean,hmi_lost_s_ci95,false_contain_mean,false_contain_ci95,time_to_contain_s_mean,time_to_contain_s_ci95
+always_auto,lookahead,0.00,0.00,31.81,1.41,127.34,14.02,1.41,0.17,0.60,0.30
+always_human,lookahead,40.54,5.27,36.96,2.77,0.00,0.00,0.00,0.00,120.83,0.38
+confidence,lookahead,20.81,6.14,32.90,1.39,0.00,0.00,0.00,0.00,64.12,10.11
+capacity,lookahead,0.00,0.00,32.29,1.44,54.40,11.02,0.54,0.12,6.69,0.66
+pst_aware,lookahead,0.00,0.00,32.55,1.45,4.50,3.53,0.04,0.03,11.97,1.65

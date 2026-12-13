@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+testbed/runs/
+out/
+paper/main.aux
+paper/main.bbl
+paper/main.blg
+paper/main.log
+paper/main.out
+paper/main.fdb_latexmk
+paper/main.fls
