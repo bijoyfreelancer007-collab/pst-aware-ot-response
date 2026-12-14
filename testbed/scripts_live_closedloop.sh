@@ -37,7 +37,7 @@ PY
 }
 
 for atk in setpoint pump_on pump_off; do
-  for pol in always_human pst_aware; do
+  for pol in always_human confidence pst_aware; do
     run_one "$atk" "$pol"
   done
 done

@@ -621,12 +621,15 @@ the response engine live in the container network: it reads each PLC's telemetry
 over Modbus, computes the look-ahead PST on the live registers, applies the policy,
 and executes containment by writing the PLC block list and reverting the
 manipulated registers over Modbus. Table~\ref{tab:live} reports all three physical
-attacks run live under the PST-aware and always-human engines. Under every attack
-the always-human engine drives the real process into a hazard ($19.5$--$66.5$~s;
-the forced pump-off drains the tank to empty), whereas the PST-aware engine keeps a
-wide margin and never enters a hazard. The live runs reproduce the simulated
-ordering and confirm that the full detect--decide--block--revert loop operates end
-to end on the emulated process.
+attacks run live under the always-human, confidence, and PST-aware engines. Under
+every attack the always-human engine drives the process into a hazard
+($20.0$--$66.5$~s; the forced pump-off drains the tank to empty). The confidence
+engine reproduces its simulated failure mode live: it lets the weakly-detected
+setpoint attack overflow the tank ($20.0$~s in hazard, level $978$~mm) while
+containing the high-confidence pump attacks in time ($0$~s). The PST-aware engine
+keeps a wide margin and never enters a hazard on any attack. The live runs
+reproduce the simulated ordering and confirm that the full
+detect--decide--block--revert loop operates end to end on the emulated process.
 
 \begin{table}[t]\centering
 \caption{Live closed-loop runs on the containerised testbed. Hazard is level
@@ -638,11 +641,14 @@ run per cell; the containerised process is deterministic given the scenario.}
 \toprule
 Attack & Policy & Hazard (s) & Extreme level (mm) \\
 \midrule
-setpoint & always-human & 19.5 & 978 \\
+setpoint & always-human & 20.0 & 979 \\
+setpoint & confidence   & 20.0 & 978 \\
 setpoint & pst-aware    & 0.0  & 700 \\
-pump-on  & always-human & 22.0 & 984 \\
-pump-on  & pst-aware    & 0.0  & 699 \\
+pump-on  & always-human & 22.5 & 984 \\
+pump-on  & confidence   & 0.0  & 699 \\
+pump-on  & pst-aware    & 0.0  & 700 \\
 pump-off & always-human & 66.5 & 0 \\
+pump-off & confidence   & 0.0  & 401 \\
 pump-off & pst-aware    & 0.0  & 400 \\
 \bottomrule
 \end{tabular}
