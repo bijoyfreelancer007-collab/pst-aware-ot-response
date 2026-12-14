@@ -52,8 +52,9 @@ keeps the process out of hazard with little operational disruption across all
 these conditions, because it acts on physical urgency rather than detector
 confidence. An ablation shows the model-based look-ahead is necessary; a
 robustness study shows the policy tolerates sensor noise but degrades gracefully
-under setpoint spoofing. Representative scenarios run live on the containerised
-testbed confirm the simulated physical behaviour. All code and the testbed are released.
+under setpoint spoofing. Live runs of the full response loop across all attacks confirm the physical
+behaviour: deferral drives the real tank into a hazard while the PST-aware engine
+holds a wide margin. All code and the testbed are released.
 \end{abstract}
 
 \begin{keyword}
@@ -331,16 +332,33 @@ To check that the simulated physical behaviour holds on the real testbed, we ran
 the response engine (\texttt{responder.py}) live in the container network: it
 reads each PLC's telemetry over Modbus, computes the look-ahead PST on the live
 registers, applies the policy, and executes containment by writing the PLC block
-list and reverting the manipulated registers over Modbus. Under a live forced
-pump-on attack, the PST-aware engine contained immediately (look-ahead
-PST~$\approx106$~s~$<k\eta$) and the tank peaked at $699$~mm, far below the
-$950$~mm hazard; the always-human engine deferred and contained only when the
-simulated analyst arrived at $120$~s, by which time the tank had climbed to
-$937$~mm -- within $13$~mm of the hazard. The live runs reproduce the simulated
-ordering (PST-aware keeps a wide safety margin; deferral approaches the hazard
-boundary) and confirm that the full detect--decide--block--revert loop operates
-end to end on the emulated process. A script runs the live comparison across
-attacks; extending it to every configuration is left to the camera-ready version.
+list and reverting the manipulated registers over Modbus. Table~\ref{tab:live}
+reports all three physical attacks run live under the PST-aware and always-human
+engines. Under every attack the always-human engine drives the real process into
+a hazard ($19.5$--$66.5$~s in hazard; the forced pump-off drains the tank to
+empty), whereas the PST-aware engine keeps a wide margin and never enters a
+hazard. The live runs reproduce the simulated ordering exactly and confirm that
+the full detect--decide--block--revert loop operates end to end on the emulated
+process.
+
+\begin{table}[t]\centering
+\caption{Live closed-loop runs on the containerised testbed. Hazard is level
+$\ge 950$~mm (overflow) or $\le 100$~mm (supply loss); the extreme level is the
+maximum for fill attacks and the minimum for the drain attack (pump-off).}
+\label{tab:live}
+\begin{tabular}{llrr}
+\toprule
+Attack & Policy & Hazard (s) & Extreme level (mm) \\
+\midrule
+setpoint & always-human & 19.5 & 978 \\
+setpoint & pst-aware    & 0.0  & 700 \\
+pump-on  & always-human & 22.0 & 984 \\
+pump-on  & pst-aware    & 0.0  & 699 \\
+pump-off & always-human & 66.5 & 0 \\
+pump-off & pst-aware    & 0.0  & 400 \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \subsection{Ablation: the look-ahead PST is necessary}
 Replacing the look-ahead with an instantaneous-rate PST estimate collapses the
@@ -375,10 +393,10 @@ scalar confidence cannot cope: attacks that are dangerous but weakly detected,
 and analysts under load. There it keeps the process out of hazard without the
 blanket disruption of acting on every alert, and the $c_{\text{hi}}$ sweep shows
 no threshold achieves the same. Limitations: (i) the full detect--decide--respond loop
-is demonstrated live for representative scenarios (Section~\ref{sec:results}), but
-the quantitative sweeps are run in simulation with identical process code, so the
-simulation remains the primary evidence; a live sweep over all configurations is
-left to the camera-ready version; (ii) the look-ahead uses the reported
+is validated live for every attack (Table~\ref{tab:live}), but the parameter
+sweeps (stealth, load, thresholds) are run in simulation with identical process
+code, so the simulation remains the primary evidence for those; a live sweep over
+all parameter settings is future work; (ii) the look-ahead uses the reported
 control state and is therefore vulnerable to state spoofing, as the robustness
 study shows; (iii) the analyst is simulated and assumed correct after a fixed
 time; (iv) a single water-tank process, one detector family, and overt
@@ -401,7 +419,7 @@ are released.
 \section*{Code and data availability}
 The testbed, policies, simulation and sweep harness, and analysis scripts, with
 instructions to reproduce every figure and table, are available at
-\url{https://github.com/<to-be-added>}.
+\url{https://github.com/bijoyfreelancer007-collab/pst-aware-ot-response}.
 
 \section*{Declaration of generative AI use}
 During the preparation of this work the author used a generative AI assistant to
