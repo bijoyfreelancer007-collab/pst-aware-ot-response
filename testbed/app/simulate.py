@@ -79,6 +79,8 @@ def run(attack, policy, seed, params, proc="tank"):
         if attack_active and not reverted:
             if attack == "setpoint":
                 h[0], h[1] = 950, 990
+            elif attack == "stealth_setpoint":
+                h[0], h[1] = 950, 990      # same dangerous effect; benign-looking traffic
             elif attack == "pump_on":
                 c[2], c[0] = 1, 1
             elif attack == "pump_off":
@@ -153,6 +155,25 @@ def run(attack, policy, seed, params, proc="tank"):
                     pending.append((ready, False))
                 else:
                     n_ignore += 1
+
+            # physical-anomaly safety net (detector-independent): a digital-twin
+            # monitor contains on an imminent hazard even without a high-confidence
+            # alert, so an attack whose traffic is indistinguishable from legitimate
+            # (e.g. a compromised operator station) is still caught. Guarded by the
+            # authenticated-maintenance exception so legitimate manual work is spared.
+            if params.get("physics_trigger") and not reverted:
+                netm = tank.inflow - tank.outflow
+                lvlm = tank.level + rng.gauss(0, params.get("sensor_noise", 0.0))
+                pst_mon = p.pst(params["pst_kind"], lvlm, netm,
+                                _reg(p, spoof=params.get("spoof", False)))
+                pst_mon = _integrity_gate(p, pst_mon, lvlm, netm, params)
+                eta = q.wait_estimate(t) + params["handle_s"]
+                authed = params.get("maint_guard") and (t < maint_until)
+                if pst_mon < params["k"] * eta and not authed:
+                    n_contain += 1
+                    _contain(p, t); reverted = True; safe_until = t + RECOVERY_S
+                    if contain_t is None:
+                        contain_t = t
 
         # analyst decisions that are ready
         still = []

@@ -15,6 +15,11 @@ from collections import defaultdict
 
 METRICS = ["hazard_s", "unserved_mm", "hmi_lost_s", "false_contain", "time_to_contain_s"]
 ORDER = ["always_auto", "always_human", "confidence", "capacity", "pst_aware", "pst_aware_observed"]
+NICE = {"always_auto": "always-auto", "always_human": "always-human",
+        "confidence": "confidence", "capacity": "capacity", "pst_aware": "pst-aware",
+        "pst_aware_observed": "pst-aware (observed PST)"}
+def nice(p):
+    return NICE.get(p, p)
 
 
 def ci95(xs):
@@ -80,7 +85,7 @@ def main(sweeps, outdir):
     for p in ["always_auto", "always_human", "confidence", "capacity", "pst_aware"]:
         hz = ci95(g[p]["hazard_s"])[0]; dis = ci95(g[p]["hmi_lost_s"])[0]
         ax.scatter(hz, dis, s=60)
-        ax.annotate(p, (hz, dis), fontsize=8, xytext=(4, 4), textcoords="offset points")
+        ax.annotate(nice(p), (hz, dis), fontsize=8, xytext=(4, 4), textcoords="offset points")
     ax.set_xlabel("mean seconds in hazard (lower better)")
     ax.set_ylabel("mean seconds of lost HMI control (lower better)")
     ax.set_title("Safety vs operator-disruption (default config)")
@@ -94,8 +99,8 @@ def main(sweeps, outdir):
     xs = [float(s) for s in shifts]
     fig, axes = plt.subplots(1, 2, figsize=(10, 4))
     for pol in ["always_auto", "confidence", "pst_aware"]:
-        axes[0].plot(xs, series(pol, "hazard_s"), marker="o", label=pol)
-        axes[1].plot(xs, series(pol, "hmi_lost_s"), marker="o", label=pol)
+        axes[0].plot(xs, series(pol, "hazard_s"), marker="o", label=nice(pol))
+        axes[1].plot(xs, series(pol, "hmi_lost_s"), marker="o", label=nice(pol))
     axes[0].set_title("Hazard vs detector weakening"); axes[0].set_xlabel("attacker stealth (higher = weaker detection)")
     axes[0].set_ylabel("mean seconds in hazard")
     axes[1].set_title("Operator disruption vs detector weakening"); axes[1].set_xlabel("attacker stealth")
@@ -108,7 +113,7 @@ def main(sweeps, outdir):
     fig, ax = plt.subplots(figsize=(5, 4))
     for pol in ["pst_aware", "pst_aware_observed"]:
         if any(r["policy"] == pol for r in det_rows):
-            ax.plot(xs, series(pol, "hmi_lost_s"), marker="o", label=pol)
+            ax.plot(xs, series(pol, "hmi_lost_s"), marker="o", label=nice(pol))
     ax.set_title("PST ablation: lookahead vs observed (disruption)")
     ax.set_xlabel("attacker stealth"); ax.set_ylabel("mean seconds of lost HMI control"); ax.legend(fontsize=8)
     fig.tight_layout(); fig.savefig(os.path.join(outdir, "pst_ablation.png"), dpi=130); plt.close(fig)

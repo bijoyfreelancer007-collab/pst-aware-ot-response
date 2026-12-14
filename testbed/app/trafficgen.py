@@ -39,6 +39,12 @@ def hmi_window(rng, maintenance=False, setpoint=False):
 
 def attacker_window(rng, attack, stealth):
     """stealth in [0,1]: fraction of malicious writes suppressed this window."""
+    if attack == "stealth_setpoint":
+        # compromised legitimate station: a malicious setpoint write issued from
+        # within a normal polling session, network-identical to a legitimate
+        # operator setpoint change -- no detector can separate it from a benign
+        # setpoint by traffic features alone.
+        return hmi_window(rng, setpoint=True)
     reqs = []
     def keep():
         return rng.random() >= stealth

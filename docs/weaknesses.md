@@ -66,3 +66,29 @@ R5. Integrity gate defends control-state spoofing but not combined control+senso
 ## Priority before 31 Jan
 A. (optional) Live parameter sweep for >=1 setting per sweep, to move R1.
 B. Final proofread; ensure refs complete; confirm GitHub repo matches the paper.
+
+## Round 2 - self-review (reviewer-role) fixes, 14 Dec 2026
+Full line-by-line reviewer pass; every cited number cross-checked vs CSVs. Fixes:
+1. [CRITICAL-FIXED] Advantage hinged on the weak hand detector (a learned GBM
+   catches every overt attack, incl. drift @1.0). Added a COMPROMISED-OPERATOR-
+   STATION attack whose traffic is identical to a legit setpoint write -> BOTH
+   detectors score it below the floor (hand 0.33, learned 0.00) -> all confidence-
+   gated policies (incl. base pst_aware) sit in hazard ~406 s. Added a detector-
+   independent PHYSICAL-ANOMALY TRIGGER (contain on PST<k*eta regardless of
+   confidence, guarded by maintenance exception) -> 0 hazard. New sec:evading +
+   Table; reframed discussion/abstract/contributions. (simulate.py physics_trigger,
+   trafficgen stealth_setpoint)
+2. [FIXED] Overclaims: pressure pst_aware "near zero" -> states rises to ~10 s at
+   stealth 0.8; drift "network signal cannot" -> corrected (learned detector catches
+   overt drift; the undetectable case is sec:evading).
+3. [FIXED] Added why public ICS datasets (SWaT/WADI/Morris/CICIDS) can't be used
+   (open-loop detection, no closed-loop response) + 3 verified refs.
+4. [FIXED] Per-attack hazard breakdown table added; scan-run hazard explained
+   (benign maintenance excursion, removed by maintenance guard).
+5-7,11,12 [FIXED] Table 1 ttc corrected (120.8/6.7/12.0); graded pst 0.3 not 0;
+   drift "overpressure"->"overflow"; abstract trimmed; "byte-for-byte"->"same code
+   paths"; p_miss=0.2 added to experiments.py (backs 61.5/28.8).
+8. [FIXED] Related work expanded (SWaT, Morris, CICIDS).
+9-10 [FIXED] Live table n=1 deterministic stated; figures regenerated with
+   hyphenated policy names.
+Result: 16 pages, 0 LaTeX errors, 0 undefined refs. All numbers match CSVs.

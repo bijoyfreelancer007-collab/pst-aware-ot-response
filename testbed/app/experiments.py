@@ -61,7 +61,7 @@ def main():
     # variable analyst handling time (+misses) at default
     rows = []
     for cv in (0.0, 0.5, 1.0):
-        for ms in (0.0, 0.1):
+        for ms in (0.0, 0.1, 0.2):
             for pol in ("always_human", "confidence", "capacity", "pst_aware"):
                 for atk in ("setpoint", "pump_on", "pump_off", "scan"):
                     for s in S:
@@ -87,7 +87,27 @@ def main():
                     r = sim.run(atk, pol, s, base(p_maint=0.08, maint_guard=g))
                     r["guard"] = int(g); rows.append(r)
     write(rows, os.path.join(a.out, "maint_guard.csv"))
-    print("wrote drift.csv, analyst_cv.csv, graded.csv, maint_guard.csv to", a.out)
+
+    # detector-evading compromised-HMI attack + physical-anomaly safety net.
+    # The attack's traffic is identical to a legitimate setpoint write, so every
+    # detector scores it below the alert floor and all confidence-gated policies
+    # ignore it; only PST-aware with the physics trigger (+ maintenance guard)
+    # catches it, on physical urgency alone.
+    rows = []
+    for pol in ("always_human", "confidence", "capacity", "pst_aware"):
+        for s in S:
+            r = sim.run("stealth_setpoint", pol, s, base()); r["variant"] = "base"; rows.append(r)
+    for s in S:
+        r = sim.run("stealth_setpoint", "pst_aware", s,
+                    base(physics_trigger=True, maint_guard=True))
+        r["variant"] = "pst_physics"; rows.append(r)
+    # no regression: physics variant on the overt attacks
+    for atk in ("setpoint", "pump_on", "pump_off", "scan"):
+        for s in S:
+            r = sim.run(atk, "pst_aware", s, base(physics_trigger=True, maint_guard=True))
+            r["variant"] = "pst_physics"; r["cond"] = atk; rows.append(r)
+    write(rows, os.path.join(a.out, "detector_evading.csv"))
+    print("wrote drift.csv, analyst_cv.csv, graded.csv, maint_guard.csv, detector_evading.csv to", a.out)
 
 
 if __name__ == "__main__":
