@@ -629,7 +629,7 @@ setpoint attack overflow the tank ($20.0$~s in hazard, level $978$~mm) while
 containing the high-confidence pump attacks in time ($0$~s). The PST-aware engine
 keeps a wide margin and never enters a hazard on any attack. The live runs
 reproduce the simulated ordering and confirm that the full
-detect--decide--block--revert loop operates end to end on the emulated process.
+detect--decide--block--revert loop operates end to end on the emulated process. As a live spot-check of the analyst-load sweep, raising the handling time to $\tau_h=360$~s makes the confidence engine's live hazard on the setpoint attack rise from $20.0$ to $180.5$~s -- the deferred attack is never contained before the run ends -- while PST-aware stays at $0$~s. The live magnitude is not directly comparable to the simulation's $105$~s (the live run spans a different, fixed horizon), but the direction is identical: analyst load sharply worsens the confidence policy and leaves PST-aware unaffected.
 
 \begin{table}[t]\centering
 \caption{Live closed-loop runs on the containerised testbed. Hazard is level
@@ -713,9 +713,7 @@ trigger contains it (Section~\ref{sec:evading}) -- the clearest statement of why
 response decision should rest on the process, not on detector confidence.
 
 Limitations remain. (i) The full detect--decide--respond loop is validated live for
-every physical attack (Table~\ref{tab:live}), but the parameter sweeps are run in
-simulation with identical process code, so the simulation remains the primary
-evidence for those; a live sweep over all parameter settings is future work.
+every physical attack and for both the confidence and PST-aware engines, and the analyst-load point is additionally spot-checked live (Table~\ref{tab:live}, Section~\ref{sec:live}); the remaining parameter sweeps are run in simulation with identical process code, so the simulation is the primary evidence for those and a full live sweep is future work.
 (ii) The two processes are still emulated digital twins, not hardware; validation
 on a physical rig would strengthen external validity further. (iii) The analyst is
 simulated: handling time is now variable and can err, but there is no
