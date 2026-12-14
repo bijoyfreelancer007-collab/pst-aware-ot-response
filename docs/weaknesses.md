@@ -141,3 +141,19 @@ number quoted in the paper (results/paper_numbers.txt).
        to always-human (66.0 s), i.e. fails toward the human, stated honestly.
     g. k has no effect in [1,5] in this testbed; stated with the reason.
 Result: 20 pages (review format), 0 LaTeX errors, 0 undefined references.
+
+## Round 4 - final submission check, 14 Dec 2026
+1. [FIXED, CRITICAL] EAAI uses DOUBLE-ANONYMIZED review (official guide for authors).
+   Manuscript anonymized: author block, e-mail, affiliation, CRediT, competing-interest
+   statement and the GitHub link removed; PDF metadata (author/creator) cleared. These
+   now live on a separate title page (submission/Title_page.docx).
+2. [FIXED] GenAI declaration and Methods now state the actual use accurately (Claude
+   drafted/edited the text and wrote the code, incl. plotting scripts, under the
+   author's direction; author ran the live runs and reproduced all numbers on a second
+   machine).
+3. [FIXED] Figures are vector PDFs (sharper in print; Elsevier prefers vector line art).
+4. [ADDED] One Discussion sentence on trust calibration (special-issue topic), stated
+   as design intent, not as a measured result.
+5. Checked: abstract 244 words (limit 250), 6 keywords, highlights file named
+   "Highlights", single column, AI and engineering contributions named in the
+   abstract, no undefined acronyms in title/abstract, LaTeX source compiles standalone.

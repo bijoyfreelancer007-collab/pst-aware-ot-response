@@ -10,6 +10,7 @@
 \usepackage{algpseudocode}
 \usepackage{xurl}
 \usepackage[hidelinks]{hyperref}
+\hypersetup{pdfauthor={},pdfcreator={},pdfproducer={}}
 \modulolinenumbers[5]
 \biboptions{sort&compress}
 
@@ -27,10 +28,7 @@
 \title{Process-Safety-Time-Aware Deferral: Deciding When to Contain a Network
 Intrusion Automatically and When to Ask a Human Analyst in Cyber-Physical Systems}
 
-\author[fi]{Bijoy K. Chowdhury}
-\ead{bijoy@fredbd.com}
-\affiliation[fi]{organization={Fred Intelligence Limited}, city={Dhaka},
-  country={Bangladesh}}
+%% Author details are on the separate title page (double-anonymized review).
 
 \begin{abstract}
 Machine-learning intrusion detectors increasingly protect the networks that
@@ -423,11 +421,13 @@ $95\%$ confidence intervals (CIs) are percentile bootstrap intervals ($10\,000$
 resamples) of the mean over seeds. Paired comparisons use the Wilcoxon
 signed-rank test and Cliff's $\delta$ on the same per-seed values.
 
-The simulator, testbed and analysis code were written with the help of an AI
-coding assistant (Claude, Opus model family, Anthropic, 2026). The author
-specified the models, attacks and experiments, reviewed and tested the code, and
-re-ran every experiment to verify the reported numbers; the code is released for
-inspection (see Data availability).
+The simulator, testbed, analysis and plotting code were written with an AI
+coding assistant (Claude, Opus model family, Anthropic, 2026) under the author's
+direction. The author approved the design of the models, attacks and experiments,
+ran the live testbed runs, and re-ran the complete experiment pipeline on a
+second machine, which reproduced every reported number exactly. The figures are
+plots of the released result files produced by that code; all code is released
+for inspection (see Data availability).
 
 %% ===========================================================================
 \section{Results}\label{sec:results}
@@ -540,7 +540,7 @@ $0.8$ and $92.2$~s at $\tau_h=360$~s, while PST-aware stays at the
 with at most $7.2$~s of lost control.
 
 \begin{figure}[t]\centering
-\includegraphics[width=\linewidth]{figures/sweeps.png}
+\includegraphics[width=\linewidth]{figures/sweeps.pdf}
 \caption{Tank process, 40 seeds per point, mean with $95\%$ bootstrap band. Top:
 as the attacker grows stealthier, the confidence threshold lets attacks reach a
 hazard (a), while PST-aware deferral keeps hazard near zero (a) without the
@@ -552,7 +552,7 @@ control.}
 \end{figure}
 
 \begin{figure}[t]\centering
-\includegraphics[width=\linewidth]{figures/pressure_sweeps.png}
+\includegraphics[width=\linewidth]{figures/pressure_sweeps.pdf}
 \caption{The same sweeps on the nonlinear pressure vessel, which reaches a hazard
 four to six times faster than the tank. The pattern of Fig.~\ref{fig:sweeps}
 reproduces; PST-aware's residual hazard at high stealth equals always-auto's and
@@ -744,7 +744,7 @@ the policy over-contains. The look-ahead projects the control state forward and
 correctly predicts no hazard for in-band operation.
 
 \begin{figure}[t]\centering
-\includegraphics[width=0.62\linewidth]{figures/pst_ablation.png}
+\includegraphics[width=0.62\linewidth]{figures/pst_ablation.pdf}
 \caption{Ablation (tank, 40 seeds per point, mean with $95\%$ bootstrap band): an
 instantaneous-rate PST estimate makes the policy over-contain, with
 always-auto-level disruption; the model-based look-ahead avoids this.}
@@ -882,7 +882,9 @@ confidence.
 
 From a human-centred perspective, the policy keeps analysts in charge of every
 alert that the process can afford to wait for ($90\%$ of decided alerts in our
-default runs) and explains every automatic action in physical terms. When
+default runs) and explains every automatic action in physical terms, which is intended to let
+operators calibrate their trust in the automation instead of accepting or
+overriding it blindly. When
 analysts are slow, it does not let the queue determine safety: it automates only
 the alerts whose predicted time to hazard is shorter than the human response, and
 a long queue with no predicted hazard never triggers automation. When telemetry is
@@ -928,32 +930,23 @@ robustness study located its reliance on telemetry integrity. Future work will
 validate the policy on a hardware rig and with real analysts.
 
 %% ===========================================================================
-\section*{CRediT authorship contribution statement}
-\textbf{Bijoy K. Chowdhury:} Conceptualization, Methodology, Software, Validation,
-Formal analysis, Investigation, Data curation, Visualization, Writing -- original
-draft, Writing -- review \& editing.
-
 \section*{Funding}
 This research did not receive any specific grant from funding agencies in the
 public, commercial, or not-for-profit sectors.
 
-\section*{Declaration of competing interest}
-The author declares that he has no known competing financial interests or
-personal relationships that could have appeared to influence the work reported in
-this paper.
-
 \section*{Declaration of generative AI and AI-assisted technologies in the manuscript preparation process}
 During the preparation of this work the author used Claude (Anthropic) in order
-to help draft and edit the manuscript text and to check language. After using this
-tool, the author reviewed and edited the content as needed and takes full
-responsibility for the content of the published article. The use of the same tool
-to help write the research code is described in Section~\ref{sec:setup}.
+to draft and edit the manuscript text under the author's direction and to check
+language. After using this tool, the author reviewed and edited the content as
+needed and takes full responsibility for the content of the published article.
+The use of the same tool to write the research code is described in
+Section~\ref{sec:setup}.
 
 \section*{Data availability}
 The testbed, policies, simulation and sweep harness, learned-detector and RL
 baselines, analysis scripts, all result files, and a script that regenerates every
-table and figure are available at
-\url{https://github.com/bijoyfreelancer007-collab/pst-aware-ot-response}.
+table and figure are publicly available in an open repository. Its link is
+withheld here for double-anonymized review and is given on the title page.
 
 \bibliographystyle{elsarticle-num}
 \bibliography{refs}

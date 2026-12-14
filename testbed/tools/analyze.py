@@ -4,7 +4,8 @@
 Usage: analyze.py SWEEPS_DIR OUTDIR
 Expects main.csv, det_sweep.csv, load_sweep.csv from sweep.py.
 Writes: summary_main.csv, summary_det.csv, summary_load.csv, and figures
-tradeoff.png, sweeps.png (stealth and analyst-load sweeps), pst_ablation.png.
+sweeps.png/.pdf (stealth and analyst-load sweeps), pst_ablation.png/.pdf;
+the vector PDFs are the figures used in the paper.
 """
 import csv
 import math
@@ -144,14 +145,16 @@ def main(sweeps, outdir):
         row[0].set_ylabel("seconds in hazard per run")
         row[1].set_ylabel("seconds of lost operator control per run")
     axes[0][0].legend(fontsize=8, loc="upper left")
-    fig.tight_layout(); fig.savefig(os.path.join(outdir, "sweeps.png"), dpi=150); plt.close(fig)
+    fig.tight_layout(); fig.savefig(os.path.join(outdir, "sweeps.png"), dpi=150)
+    fig.savefig(os.path.join(outdir, "sweeps.pdf"), metadata={"CreationDate": None}); plt.close(fig)
 
     # ablation: look-ahead vs observed-rate PST, operator disruption across stealth
     fig, ax = plt.subplots(figsize=(5, 3.6))
     panel(ax, det_rows, "stealth", shifts, ["pst_aware", "pst_aware_observed"], "hmi_lost_s")
     ax.set_xlabel("attacker stealth"); ax.set_ylabel("mean seconds of lost operator control")
     ax.legend(fontsize=8)
-    fig.tight_layout(); fig.savefig(os.path.join(outdir, "pst_ablation.png"), dpi=150); plt.close(fig)
+    fig.tight_layout(); fig.savefig(os.path.join(outdir, "pst_ablation.png"), dpi=150)
+    fig.savefig(os.path.join(outdir, "pst_ablation.pdf"), metadata={"CreationDate": None}); plt.close(fig)
     print("wrote tables and figures to", outdir)
 
 

@@ -26,6 +26,7 @@ $PY ../tools/analyze.py $R/tank $F                               # tank figures
 TMP=$(mktemp -d)
 $PY ../tools/analyze.py $R/pressure "$TMP"                        # pressure figures
 cp "$TMP/sweeps.png" $F/pressure_sweeps.png
+cp "$TMP/sweeps.pdf" $F/pressure_sweeps.pdf
 rm -rf "$TMP" $F/summary_*.csv $F/tradeoff.png
 $PY ../tools/paper_numbers.py $R > /dev/null                      # every number in the paper -> $R/paper_numbers.txt
 echo "ALL RESULTS AND FIGURES REGENERATED"
