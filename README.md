@@ -1,9 +1,8 @@
-# PST-aware intrusion-response deferral for OT (EAAI paper)
+# PST-aware intrusion-response deferral for OT
 
-Reproducible testbed and experiments for the paper *"Process-Safety-Time-Aware
-Deferral: Deciding When to Contain a Network Intrusion Automatically and When to
-Ask a Human Analyst in Cyber-Physical Systems"* (prepared for Elsevier EAAI,
-special issue on Human-Centered and Trustworthy AI for Cybersecurity in CPS).
+Reproducible testbed and experiments for process-safety-time-aware deferral of
+intrusion-response decisions in operational technology (OT) and cyber-physical
+systems.
 
 ## What this is
 A containerised Modbus/TCP OT testbed (PLCs, an HMI, an engineering workstation,
@@ -27,7 +26,7 @@ nonlinear gas pressure vessel), with a hand-weighted and a learned
 - `testbed/` : Dockerfile, docker-compose.yml
 - `scripts/server/` : 00_sysinfo.sh, 01_base.sh, 02_testbed_smoke.sh,
   03_run_experiment.sh
-- `docs/` : design.md, literature.md, experiment-log.md, weaknesses.md
+- `docs/` : design.md, literature.md, experiment-log.md, plan.md
 - `paper/` : main.tex, refs.bib, figures/
 
 ## Reproduce
