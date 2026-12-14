@@ -48,7 +48,18 @@ def main():
     v.append(({"cond": "spoof"}, "pst_aware", base(spoof=True)))
     v.append(({"cond": "spoof+human"}, "always_human", base(spoof=True)))
     write(run_grid(a.seeds, v), os.path.join(a.out, "pst_robust.csv"))
-    print("wrote chi_sweep.csv, pst_robust.csv to", a.out)
+    # k-margin sensitivity for pst_aware: larger k defers more (more hazard risk),
+    # smaller k contains more (more disruption). Shows the policy is not brittle to k.
+    v = [({"k_val": k}, "pst_aware", base(k=k)) for k in (1.0, 1.25, 1.5, 2.0, 3.0, 5.0)]
+    write(run_grid(a.seeds, v), os.path.join(a.out, "k_sweep.csv"))
+    # spoofing defence: a plausibility gate vs control-state spoofing, and a
+    # stronger attacker that also spoofs the level reading (defeats the gate).
+    v = [({"cond": "clean"}, "pst_aware", base()),
+         ({"cond": "spoof_state"}, "pst_aware", base(spoof=True)),
+         ({"cond": "spoof_state+gate"}, "pst_aware", base(spoof=True, integrity=True)),
+         ({"cond": "spoof_state_level+gate"}, "pst_aware", base(spoof=True, spoof_level=True, integrity=True))]
+    write(run_grid(a.seeds, v), os.path.join(a.out, "spoof_defense.csv"))
+    print("wrote chi_sweep.csv, pst_robust.csv, k_sweep.csv, spoof_defense.csv to", a.out)
 
 
 if __name__ == "__main__":

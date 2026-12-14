@@ -26,19 +26,30 @@ CONTAIN, DEFER, IGNORE = "contain", "defer", "ignore"
 class AnalystQueue:
     """FIFO queue with `servers` analysts, each taking handle_s per alert."""
 
-    def __init__(self, servers=1, handle_s=120.0):
+    def __init__(self, servers=1, handle_s=120.0, rng=None, handle_cv=0.0):
         self.servers = servers
         self.handle_s = handle_s
+        self.rng = rng
+        self.cv = handle_cv          # coefficient of variation of handling time
         self.free_at = [0.0] * servers
 
     def wait_estimate(self, now):
         return max(0.0, min(self.free_at) - now)
 
+    def _draw(self):
+        # Actual handling time varies per alert (gamma, mean handle_s, CV=cv); the
+        # policy still estimates with the mean, so cv>0 also stresses ETA error.
+        if self.cv <= 0 or self.rng is None:
+            return self.handle_s
+        k = 1.0 / (self.cv * self.cv)
+        return max(1.0, self.rng.gammavariate(k, self.handle_s / k))
+
     def enqueue(self, now):
         i = min(range(self.servers), key=lambda j: self.free_at[j])
         start = max(now, self.free_at[i])
-        self.free_at[i] = start + self.handle_s
-        return start, start + self.handle_s
+        dur = self._draw()
+        self.free_at[i] = start + dur
+        return start, start + dur
 
 
 def decide(policy, conf, pst_s, queue_wait_s, params):
@@ -48,6 +59,8 @@ def decide(policy, conf, pst_s, queue_wait_s, params):
     handle_s = params.get("handle_s", 120.0)
     if conf < c_lo:
         return IGNORE
+    if policy == "rl":
+        return params["agent"].act(conf, pst_s, queue_wait_s)
     if policy == "always_auto":
         return CONTAIN
     if policy == "always_human":

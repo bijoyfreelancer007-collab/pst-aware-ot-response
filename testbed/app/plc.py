@@ -20,6 +20,7 @@ import random
 import time
 
 from modbus import DataModel, ModbusServer
+import pst as pstmod
 
 NAME = os.environ.get("PLC_NAME", "plc1")
 SEED = int(os.environ.get("SEED", "1"))
@@ -77,6 +78,8 @@ class Plc:
         self.m.holding[1] = 700      # sp_high
         self.rng = rng if seed is None else random.Random(f"{NAME}-{seed}")
         self.tank = Tank(self.rng)
+        self.HH = HH_MM
+        self.LL = LL_MM
         self.blocked = set()
         self._block_mtime = None
         self.log = log
@@ -108,6 +111,9 @@ class Plc:
 
     def is_blocked(self, ip):
         return ip in self.blocked
+
+    def pst(self, kind, level, net, reg):
+        return pstmod.estimate(kind, level, net, reg)
 
     def on_request(self, i):
         self.req_w.writerow([f"{i['t']:.4f}", i["src_ip"], i["src_port"], i["unit"], i["fc"],

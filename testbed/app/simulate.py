@@ -27,10 +27,12 @@ import os
 import random
 
 import plc as plcmod
+import pressure as presmod
 import response as resp
 import pst as pstmod
 import trafficgen as tg
 
+_MK = {"tank": plcmod.Plc, "pressure": presmod.Pressure}
 HH, LL = plcmod.HH_MM, plcmod.LL_MM
 DT = 0.1
 HORIZON_S = 600.0
@@ -43,12 +45,14 @@ HMI_IP = "10.77.0.20"
 SAFE_SP = (400, 700)       # safe default setpoints used when reverting
 
 
-def run(attack, policy, seed, params):
+def run(attack, policy, seed, params, proc="tank"):
     rng = random.Random(f"{attack}-{policy}-{seed}")
-    p = plcmod.Plc(log=False, seed=seed)
+    p = _MK[proc](log=False, seed=seed)
     tank = p.tank
+    HH, LL = p.HH, p.LL
 
-    q = resp.AnalystQueue(servers=params["servers"], handle_s=params["handle_s"])
+    q = resp.AnalystQueue(servers=params["servers"], handle_s=params["handle_s"],
+                          rng=rng, handle_cv=params.get("handle_cv", 0.0))
     t = 0.0
     attack_active = False
     reverted = False           # malicious writes have been reverted + source blocked
@@ -79,6 +83,11 @@ def run(attack, policy, seed, params):
                 c[2], c[0] = 1, 1
             elif attack == "pump_off":
                 c[2], c[0] = 1, 0
+            elif attack == "drift":
+                # multi-stage stealth: slowly ramp the high setpoint toward overpressure,
+                # one small plausible write per window, to stay under a threshold alarm
+                h[1] = min(1000.0, h[1] + 2.0 * DT)
+                h[0] = min(h[1] - 50.0, h[0] + 2.0 * DT)
         p.scan(t, DT)
         if tank.level >= HH or tank.level <= LL:
             hazard_s += DT
@@ -92,11 +101,14 @@ def run(attack, policy, seed, params):
             next_alert += ALERT_PERIOD_S
             # attacker window
             if attack_active and not reverted and attack != "none":
-                conf = tg.confidence(rng, "att", attack, stealth=params.get("stealth", 0.0))
+                conf = tg.confidence(rng, "att", attack, stealth=params.get("stealth", 0.0),
+                                     scorer=params.get("scorer"))
                 net = tank.inflow - tank.outflow
                 lvl = tank.level + rng.gauss(0, params.get("sensor_noise", 0.0))
-                pst_s = pstmod.estimate(params["pst_kind"], lvl, net,
-                                        _reg(p, spoof=params.get("spoof", False)))
+                lvl_rep = 550.0 if params.get("spoof_level") else lvl   # stronger attacker also masks the level
+                pst_s = p.pst(params["pst_kind"], lvl_rep, net,
+                              _reg(p, spoof=params.get("spoof", False)))
+                pst_s = _integrity_gate(p, pst_s, lvl_rep, net, params)
                 act = resp.decide(policy, conf, pst_s, q.wait_estimate(t), params)
                 n_alerts += 1
                 if act == resp.CONTAIN:
@@ -115,18 +127,26 @@ def run(attack, policy, seed, params):
             if is_maint and maint_until < t:
                 maint_until = t + MAINT_DUR
             is_setpt = (not is_maint) and rng.random() < params.get("p_setpt", 0.05)
-            conf = tg.confidence(rng, "hmi", maintenance=is_maint, setpoint=is_setpt)
+            conf = tg.confidence(rng, "hmi", maintenance=is_maint, setpoint=is_setpt,
+                                 scorer=params.get("scorer"))
             if conf >= params["c_lo"]:
                 n_alerts += 1
                 net = tank.inflow - tank.outflow
                 lvl = tank.level + rng.gauss(0, params.get("sensor_noise", 0.0))
-                pst_s = pstmod.estimate(params["pst_kind"], lvl, net, _reg(p))
-                act = resp.decide(policy, conf, pst_s, q.wait_estimate(t), params)
+                pst_s = p.pst(params["pst_kind"], lvl, net, _reg(p))
+                pst_s = _integrity_gate(p, pst_s, lvl, net, params)
+                if is_maint and params.get("maint_guard"):
+                    act = resp.IGNORE          # operator-authenticated maintenance: never contain
+                else:
+                    act = resp.decide(policy, conf, pst_s, q.wait_estimate(t), params)
                 if act == resp.CONTAIN:
                     n_contain += 1; false_contain += 1
-                    # reverting a legitimate operator action + blocking the HMI
+                    # reverting a legitimate operator action + removing operator control
                     h[0], h[1] = SAFE_SP
-                    hmi_block_until = max(hmi_block_until, t + params["handle_s"])
+                    # graded tier: revert-and-flag, operator keeps control (brief blip)
+                    # instead of a sustained lockout until an analyst reviews.
+                    lock = RECOVERY_S if params.get("graded") else params["handle_s"]
+                    hmi_block_until = max(hmi_block_until, t + lock)
                 elif act == resp.DEFER:
                     n_defer += 1
                     _, ready = q.enqueue(t)
@@ -152,7 +172,7 @@ def run(attack, policy, seed, params):
         t += DT
 
     return {
-        "attack": attack, "policy": policy, "seed": seed,
+        "attack": attack, "policy": policy, "seed": seed, "proc": proc,
         "hazard_s": round(hazard_s, 1),
         "spilled_mm": round(tank.spilled, 1),
         "unserved_mm": round(tank.unserved - unserved0, 1),
@@ -163,6 +183,21 @@ def run(attack, policy, seed, params):
         "stealth": params.get("stealth", 0.0), "pst_kind": params["pst_kind"],
         "handle_s": params["handle_s"], "servers": params["servers"],
     }
+
+
+def _integrity_gate(p, pst_s, lvl_rep, net, params):
+    """Plausibility cross-check against state spoofing: if the reported state
+    claims a long PST but the (reported) level is already near a hazard, distrust
+    the state and fall back to the observed physical trend. Defeats control-state
+    spoofing; a stronger attacker that also spoofs the level reading (spoof_level)
+    keeps lvl_rep benign, so the gate cannot see the approach -- the honest
+    residual, which needs an independent / authenticated sensor."""
+    if not params.get("integrity"):
+        return pst_s
+    margin = min(p.HH - lvl_rep, lvl_rep - p.LL)
+    if margin < params.get("margin_tol", 150.0):
+        return min(pst_s, p.pst("observed", lvl_rep, net, None))
+    return pst_s
 
 
 def _reg(p, spoof=False):
@@ -196,14 +231,17 @@ def main():
     ap.add_argument("--sensor_noise", type=float, default=0.0)
     ap.add_argument("--spoof", action="store_true")
     ap.add_argument("--analyst_miss", type=float, default=0.0)
+    ap.add_argument("--handle_cv", type=float, default=0.0)
+    ap.add_argument("--proc", default="tank")
     a = ap.parse_args()
     params = dict(servers=a.servers, handle_s=a.handle_s, c_lo=a.c_lo, c_hi=a.c_hi,
                   k=a.k, pst_kind=a.pst_kind, stealth=a.stealth, p_maint=0.015, p_setpt=0.05,
-                  sensor_noise=a.sensor_noise, spoof=a.spoof, analyst_miss=a.analyst_miss)
+                  sensor_noise=a.sensor_noise, spoof=a.spoof, analyst_miss=a.analyst_miss,
+                  handle_cv=a.handle_cv)
     attacks = ["setpoint", "pump_on", "pump_off", "scan"]
     policies = ["always_auto", "always_human", "confidence", "capacity", "pst_aware"]
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
-    rows = [run(atk, pol, s, params)
+    rows = [run(atk, pol, s, params, proc=a.proc)
             for atk in attacks for pol in policies for s in range(a.seeds)]
     with open(a.out, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))

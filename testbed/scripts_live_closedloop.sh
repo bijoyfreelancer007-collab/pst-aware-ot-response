@@ -11,7 +11,9 @@ OUT="runs/live_cl_$(date +%H%M%S)"; mkdir -p "$OUT" control
 : > control/blocklist_plc1.txt
 
 run_one() {
-  local attack=$1 policy=$2 rundir="$OUT/${attack}_${policy}"
+  local attack=$1
+  local policy=$2
+  local rundir="$OUT/${attack}_${policy}"
   mkdir -p "$rundir"; : > control/blocklist_plc1.txt
   RUN_DIR="./$rundir" docker compose up -d plc1 plc2 hmi ews attacker >/dev/null 2>&1
   sleep 20                                  # settle

@@ -45,6 +45,9 @@ def attacker_window(rng, attack, stealth):
     if attack == "setpoint":
         if keep():
             reqs.append(_req(16, 0))       # write both setpoints
+    elif attack == "drift":
+        if keep():
+            reqs.append(_req(16, 1))       # one small setpoint tweak per window (looks legitimate)
     elif attack in ("pump_on", "pump_off"):
         # repeated control-coil writes to hold manual mode + pump
         for addr in (2, 0):
@@ -62,11 +65,13 @@ def attacker_window(rng, attack, stealth):
     return reqs
 
 
-def confidence(rng, source, attack=None, stealth=0.0, maintenance=False, setpoint=False):
+def confidence(rng, source, attack=None, stealth=0.0, maintenance=False, setpoint=False,
+               scorer=None):
     if source == "hmi":
         reqs = hmi_window(rng, maintenance=maintenance, setpoint=setpoint)
     else:
         reqs = attacker_window(rng, attack, stealth)
     if not reqs:
         return 0.0
-    return det.score(det.featurize(reqs))
+    sc = scorer or det.score
+    return sc(det.featurize(reqs))
