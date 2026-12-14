@@ -16,7 +16,7 @@ ATKS = ["setpoint", "pump_on", "pump_off", "scan"]
 
 def base(**kw):
     p = dict(servers=1, handle_s=120.0, c_lo=0.4, c_hi=0.8, k=1.5,
-             pst_kind="lookahead", stealth=0.0, p_maint=0.015, p_setpt=0.05)
+             pst_kind="lookahead", stealth=0.0,)
     p.update(kw)
     return p
 
@@ -45,8 +45,30 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="/home/claude/eaai/results/learned_tank")
     ap.add_argument("--seeds", type=int, default=40)
+    ap.add_argument("--only", default="", help="'station' runs only the compromised-station block")
     a = ap.parse_args()
     ld.train(seed=0)
+    if a.only != "station":
+        run_main(a)
+    # compromised operator station with the learned detector: its traffic equals a
+    # legitimate setpoint write, so the learned detector also scores it below the floor
+    st = []
+    for pol in ("always_human", "confidence", "capacity", "pst_aware"):
+        for s in range(a.seeds):
+            r = sim.run("stealth_setpoint", pol, s, base(scorer=ld.score)); r["variant"] = "base"; st.append(r)
+    for s in range(a.seeds):
+        r = sim.run("stealth_setpoint", "pst_aware", s,
+                    base(scorer=ld.score, physics_trigger=True, maint_guard=True))
+        r["variant"] = "pst_physics"; st.append(r)
+    write(st, os.path.join(a.out, "station.csv"))
+    print("LEARNED detector, compromised station (hazard / hmi_lost):")
+    for v, pol in [("base", p) for p in ("always_human", "confidence", "capacity", "pst_aware")] + [("pst_physics", "pst_aware")]:
+        rs = [r for r in st if r["policy"] == pol and r["variant"] == v]
+        print(f"  {v:11s} {pol:13s} hz={sum(r['hazard_s'] for r in rs)/len(rs):.1f} "
+              f"hmi={sum(r['hmi_lost_s'] for r in rs)/len(rs):.1f}")
+
+
+def run_main(a):
 
     write(runcfg(a.seeds, ld.score, {}, {}), os.path.join(a.out, "main.csv"))
     det = []

@@ -21,6 +21,13 @@ Baselines: always_auto, always_human, confidence (pst/queue-blind),
 capacity (queue-only). The analyst is simulated, not a human-subjects study.
 """
 CONTAIN, DEFER, IGNORE = "contain", "defer", "ignore"
+PST_HORIZON_S = 1200.0   # look-ahead horizon; PST == horizon means "no hazard predicted"
+
+
+def urgent(pst_s, queue_wait_s, handle_s, k):
+    """True if a human cannot respond before the predicted hazard. No predicted
+    crossing within the look-ahead horizon is never urgent, however long the queue."""
+    return pst_s < PST_HORIZON_S - 1e-9 and pst_s < k * (queue_wait_s + handle_s)
 
 
 class AnalystQueue:
@@ -70,6 +77,5 @@ def decide(policy, conf, pst_s, queue_wait_s, params):
     if policy == "capacity":
         return CONTAIN if queue_wait_s > 0 else DEFER
     if policy == "pst_aware":
-        human_eta = queue_wait_s + handle_s
-        return DEFER if pst_s >= k * human_eta else CONTAIN
+        return CONTAIN if urgent(pst_s, queue_wait_s, handle_s, k) else DEFER
     raise ValueError(f"unknown policy {policy}")

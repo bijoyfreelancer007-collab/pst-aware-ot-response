@@ -26,7 +26,7 @@ W_H, W_D, W_F = 10.0, 1.0, 5.0
 
 def base(agent, **kw):
     p = dict(servers=1, handle_s=120.0, c_lo=0.4, c_hi=0.8, k=1.5, pst_kind="lookahead",
-             stealth=0.0, p_maint=0.015, p_setpt=0.05, agent=agent)
+             stealth=0.0, agent=agent)
     p.update(kw)
     return p
 
@@ -83,36 +83,50 @@ def train(use_pst):
     return ag
 
 
-def evaluate(ag):
-    rows = [sim.run(atk, "rl", s, base(ag)) for atk in ATTACKS for s in EVAL_SEEDS]
+def evaluate(policy, ag, **kw):
+    rows = [sim.run(atk, policy, s, base(ag, **kw)) for atk in ATTACKS for s in EVAL_SEEDS]
     def m(k):
         return sum(x[k] for x in rows) / len(rows)
     return m("hazard_s"), m("hmi_lost_s"), m("false_contain")
 
 
+# Evaluation conditions. The agents are trained only on the default traffic
+# (stealth 0, handle_s 120); the other conditions test generalisation under a
+# shift of the detector-score distribution (stealth) and of analyst load.
+CONDS = [("default", {}),
+         ("stealth=0.4", {"stealth": 0.4}), ("stealth=0.8", {"stealth": 0.8}),
+         ("handle_s=240", {"handle_s": 240.0}), ("handle_s=360", {"handle_s": 360.0})]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--proc", default="tank")
+    ap.add_argument("--out", default="", help="optional CSV path for the summary")
     a = ap.parse_args()
     print(f"Training RL agents on sim ({len(list(TRAIN_SEEDS))} seeds x {len(ATTACKS)} attacks x {PASSES} passes)...")
     ag_pst = train(True)
     ag_nopst = train(False)
-    hz, hmi, fc = evaluate(ag_pst)
-    print(f"  RL (with PST feature)    : hazard={hz:.1f}  hmi_lost={hmi:.1f}  false={fc:.2f}")
-    hz, hmi, fc = evaluate(ag_nopst)
-    print(f"  RL (no PST, conf+queue)  : hazard={hz:.1f}  hmi_lost={hmi:.1f}  false={fc:.2f}")
-    # reference: pst_aware on the same eval seeds
-    rows = [sim.run(atk, "pst_aware", s, base(None)) for atk in ATTACKS for s in EVAL_SEEDS]
-    def m(k):
-        return sum(x[k] for x in rows) / len(rows)
-    print(f"  pst_aware (reference)    : hazard={m('hazard_s'):.1f}  hmi_lost={m('hmi_lost_s'):.1f}  false={m('false_contain'):.2f}")
-    # learned contain-vs-defer boundary over PST (with-PST agent), at mid confidence
-    print("  learned action by PST bucket (with-PST agent, conf>=0.8, no queue wait):")
-    labels = ["<30s", "30-90s", "90-200s", "200-600s", ">=600s"]
-    for pb, lab in enumerate(labels):
-        q = ag_pst.Q[(2, pb, 0)]
-        act = "CONTAIN" if q[0] <= q[1] else "DEFER"
-        print(f"      PST {lab:9s}: {act}  (Qcontain={q[0]:.1f} Qdefer={q[1]:.1f})")
+    summary = []
+    for cname, kw in CONDS:
+        for name, pol, ag in (("rl_with_pst", "rl", ag_pst), ("rl_no_pst", "rl", ag_nopst),
+                              ("pst_aware", "pst_aware", None), ("confidence", "confidence", None)):
+            hz, hmi, fc = evaluate(pol, ag, **kw)
+            summary.append((name, cname, hz, hmi, fc))
+            print(f"  {cname:13s} {name:12s}: hazard={hz:6.1f}  hmi_lost={hmi:6.1f}  false={fc:.2f}")
+    if a.out:
+        import csv as _csv, os as _os
+        _os.makedirs(_os.path.dirname(a.out) or ".", exist_ok=True)
+        with open(a.out, "w", newline="") as f:
+            w = _csv.writer(f)
+            w.writerow(["agent", "condition", "hazard_s", "hmi_lost_s", "false_contain"])
+            for row in summary:
+                w.writerow(list(row[:2]) + [round(v, 3) for v in row[2:]])
+    # learned contain-vs-defer action per state (with-PST and no-PST agents)
+    for name, ag in (("with-PST", ag_pst), ("no-PST", ag_nopst)):
+        print(f"  learned actions ({name} agent, no queue wait):")
+        for s in sorted(k for k in ag.Q if k[2] == 0):
+            qv = ag.Q[s]
+            print(f"      conf_bin={s[0]} pst_bin={s[1]:2d}: {'CONTAIN' if qv[0] <= qv[1] else 'DEFER'}")
 
 
 if __name__ == "__main__":

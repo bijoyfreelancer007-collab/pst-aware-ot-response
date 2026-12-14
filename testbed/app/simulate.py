@@ -36,7 +36,7 @@ _MK = {"tank": plcmod.Plc, "pressure": presmod.Pressure}
 HH, LL = plcmod.HH_MM, plcmod.LL_MM
 DT = 0.1
 HORIZON_S = 600.0
-ATTACK_AT_S = 120.0
+ATTACK_AT_S = 122.5      # mid-window, so no detector or monitor window is aligned with it
 ALERT_PERIOD_S = 5.0
 RECOVERY_S = 8.0            # transient safe hold after a containment, then release
 
@@ -45,37 +45,91 @@ HMI_IP = "10.77.0.20"
 SAFE_SP = (400, 700)       # safe default setpoints used when reverting
 
 
+# Default scenario parameters; every experiment script starts from these.
+DEFAULTS = dict(
+    servers=1, handle_s=120.0, c_lo=0.4, c_hi=0.8, k=1.5, pst_kind="lookahead",
+    stealth=0.0,
+    p_eng=0.015,      # unannounced benign engineering action per window (high-confidence
+                      # false positive; same coil-write features as maintenance, no process effect)
+    p_maint=0.005,    # announced manual maintenance per window (runs the actuator manually)
+    p_setpt=0.05,     # legitimate operator setpoint write per window (low confidence)
+    maint_guard=True, # authenticated maintenance is never contained (applies to every policy)
+    handle_cv=0.0, analyst_miss=0.0, graded=False, spoof=False, spoof_level=False,
+    integrity=False, physics_trigger=False, sensor_noise=0.0,
+)
+MAINT_S = {"tank": 15.0, "pressure": 2.5}   # manual-maintenance run time: a similar
+                                             # (~8% of range) excursion on each process
+
+
 def run(attack, policy, seed, params, proc="tank"):
-    rng = random.Random(f"{attack}-{policy}-{seed}")
+    params = {**DEFAULTS, **params}
+    # Common random numbers: separate streams so that, for a given (attack, seed),
+    # every policy faces the same benign events, the same detector scores and the
+    # same plant noise; only the consequences of its own decisions differ.
+    rng_b = random.Random(f"benign-{proc}-{attack}-{seed}")    # benign events + scores
+    rng_a = random.Random(f"attacker-{proc}-{attack}-{seed}")  # attacker-window scores
+    rng_s = random.Random(f"sensor-{proc}-{attack}-{seed}")    # sensor noise
+    rng_q = random.Random(f"analyst-{proc}-{attack}-{seed}")   # analyst times and misses
     p = _MK[proc](log=False, seed=seed)
     tank = p.tank
     HH, LL = p.HH, p.LL
 
     q = resp.AnalystQueue(servers=params["servers"], handle_s=params["handle_s"],
-                          rng=rng, handle_cv=params.get("handle_cv", 0.0))
+                          rng=rng_q, handle_cv=params["handle_cv"])
     t = 0.0
     attack_active = False
     reverted = False           # malicious writes have been reverted + source blocked
     safe_until = -1.0          # transient recovery hold end time
-    hmi_block_until = -1.0     # transient HMI control loss (false containment)
-    hazard_s = unserved0 = 0.0
+    hmi_block_until = -1.0     # operator (HMI) control blocked until this time
+    hazard_s = 0.0
     hmi_lost_s = 0.0
     contain_t = None
     false_contain = 0
     pending = []               # (ready_t, was_attack)
     n_alerts = n_contain = n_defer = n_ignore = 0
-    next_alert = ATTACK_AT_S
+    n_steps = int(round(HORIZON_S / DT))
+    att_step = int(round(ATTACK_AT_S / DT))
+    win_steps = int(round(ALERT_PERIOD_S / DT))
     unserved0 = tank.unserved
-    maint_until = -1.0          # legitimate manual maintenance episode end
-    MAINT_DUR = 15.0
+    maint_until = -1.0          # announced manual-maintenance episode end
+    in_maint = False
+    scorer = params.get("scorer")
 
-    while t < HORIZON_S:
+    def pst_now():
+        net = tank.inflow - tank.outflow
+        lvl = tank.level + rng_s.gauss(0, params["sensor_noise"])
+        lvl_rep = 550.0 if params["spoof_level"] else lvl   # stronger attacker also masks the level
+        v = p.pst(params["pst_kind"], lvl_rep, net, _reg(p, spoof=params["spoof"]))
+        return _integrity_gate(p, v, lvl_rep, net, params)
+
+    for i in range(n_steps):                 # integer steps: no floating-point drift in event times
+        t = i * DT
         c, h = p.m.coils, p.m.holding
+        if not attack_active and i >= att_step and attack != "none":
+            attack_active = True
+        window = i > 0 and i % win_steps == 0    # a detector window ends now
+        if window:
+            # benign events of the window; drawn identically for every policy
+            u_eng, u_maint, u_set = rng_b.random(), rng_b.random(), rng_b.random()
+            is_eng = u_eng < params["p_eng"]
+            is_maint = (not is_eng) and u_maint < params["p_maint"]
+            is_setpt = (not is_eng) and (not is_maint) and u_set < params["p_setpt"]
+            if is_maint and maint_until < t:
+                maint_until = t + MAINT_S[proc]
+            conf_b = tg.confidence(rng_b, "hmi", maintenance=(is_eng or is_maint),
+                                   setpoint=is_setpt, scorer=scorer)
+            conf_a = (tg.confidence(rng_a, "att", attack, stealth=params["stealth"],
+                                    scorer=scorer)
+                      if attack != "none" else 0.0)
+
+        # control writes in effect now (the response engine sees them at decision time)
         c[3] = 1 if t < safe_until else 0            # recovery safe hold (pump off, outlet closed)
-        if t < maint_until and not reverted:         # legitimate operator maintenance
-            c[2], c[0] = 1, 1                        # manual mode, pump on (real test)
-        elif (t >= maint_until) and p.m.coils[2] == 1 and not attack_active and not reverted:
-            c[2], c[0] = 0, 0                        # end maintenance, back to automatic
+        if t < maint_until:                          # announced manual maintenance
+            c[2], c[0] = 1, 1
+            in_maint = True
+        elif in_maint:                               # maintenance finished: back to automatic
+            c[2], c[0] = 0, 0
+            in_maint = False
         if attack_active and not reverted:
             if attack == "setpoint":
                 h[0], h[1] = 950, 990
@@ -86,36 +140,21 @@ def run(attack, policy, seed, params, proc="tank"):
             elif attack == "pump_off":
                 c[2], c[0] = 1, 0
             elif attack == "drift":
-                # multi-stage stealth: slowly ramp the high setpoint toward overpressure,
+                # multi-stage stealth: slowly ramp the setpoints toward the high limit,
                 # one small plausible write per window, to stay under a threshold alarm
                 h[1] = min(1000.0, h[1] + 2.0 * DT)
                 h[0] = min(h[1] - 50.0, h[0] + 2.0 * DT)
-        p.scan(t, DT)
-        if tank.level >= HH or tank.level <= LL:
-            hazard_s += DT
-        if t < hmi_block_until:
-            hmi_lost_s += DT
 
-        if not attack_active and t >= ATTACK_AT_S and attack != "none":
-            attack_active = True
-
-        if t >= next_alert:
-            next_alert += ALERT_PERIOD_S
-            # attacker window
-            if attack_active and not reverted and attack != "none":
-                conf = tg.confidence(rng, "att", attack, stealth=params.get("stealth", 0.0),
-                                     scorer=params.get("scorer"))
-                net = tank.inflow - tank.outflow
-                lvl = tank.level + rng.gauss(0, params.get("sensor_noise", 0.0))
-                lvl_rep = 550.0 if params.get("spoof_level") else lvl   # stronger attacker also masks the level
-                pst_s = p.pst(params["pst_kind"], lvl_rep, net,
-                              _reg(p, spoof=params.get("spoof", False)))
-                pst_s = _integrity_gate(p, pst_s, lvl_rep, net, params)
-                act = resp.decide(policy, conf, pst_s, q.wait_estimate(t), params)
-                n_alerts += 1
+        if window:
+            # attacker window: alerts on the window that ENDS now, so it covers the
+            # attack only once the attack has been active for (part of) the window
+            if attack_active and not reverted and i > att_step:
+                act = resp.decide(policy, conf_a, pst_now(), q.wait_estimate(t), params)
+                n_alerts += conf_a >= params["c_lo"]
                 if act == resp.CONTAIN:
                     n_contain += 1
                     _contain(p, t); reverted = True; safe_until = t + RECOVERY_S
+                    hmi_block_until = _station_cost(attack, t, hmi_block_until, params)
                     if contain_t is None:
                         contain_t = t
                 elif act == resp.DEFER:
@@ -124,30 +163,22 @@ def run(attack, policy, seed, params, proc="tank"):
                     pending.append((ready, True))
                 else:
                     n_ignore += 1
-            # benign window (false positives from background/maintenance)
-            is_maint = rng.random() < params.get("p_maint", 0.015)
-            if is_maint and maint_until < t:
-                maint_until = t + MAINT_DUR
-            is_setpt = (not is_maint) and rng.random() < params.get("p_setpt", 0.05)
-            conf = tg.confidence(rng, "hmi", maintenance=is_maint, setpoint=is_setpt,
-                                 scorer=params.get("scorer"))
-            if conf >= params["c_lo"]:
+            # benign window (false positives from engineering actions / maintenance)
+            if conf_b >= params["c_lo"]:
                 n_alerts += 1
-                net = tank.inflow - tank.outflow
-                lvl = tank.level + rng.gauss(0, params.get("sensor_noise", 0.0))
-                pst_s = p.pst(params["pst_kind"], lvl, net, _reg(p))
-                pst_s = _integrity_gate(p, pst_s, lvl, net, params)
-                if is_maint and params.get("maint_guard"):
-                    act = resp.IGNORE          # operator-authenticated maintenance: never contain
+                if is_maint and params["maint_guard"]:
+                    act = resp.IGNORE          # operator-authenticated maintenance: never contained
                 else:
-                    act = resp.decide(policy, conf, pst_s, q.wait_estimate(t), params)
+                    act = resp.decide(policy, conf_b, pst_now(), q.wait_estimate(t), params)
                 if act == resp.CONTAIN:
                     n_contain += 1; false_contain += 1
-                    # reverting a legitimate operator action + removing operator control
+                    # reverting a legitimate operator action + blocking the operator station
                     h[0], h[1] = SAFE_SP
+                    if t < maint_until:              # a contained maintenance run is stopped
+                        maint_until = t; c[2], c[0] = 0, 0; in_maint = False
                     # graded tier: revert-and-flag, operator keeps control (brief blip)
-                    # instead of a sustained lockout until an analyst reviews.
-                    lock = RECOVERY_S if params.get("graded") else params["handle_s"]
+                    # instead of a block until an analyst reviews.
+                    lock = RECOVERY_S if params["graded"] else params["handle_s"]
                     hmi_block_until = max(hmi_block_until, t + lock)
                 elif act == resp.DEFER:
                     n_defer += 1
@@ -156,41 +187,49 @@ def run(attack, policy, seed, params, proc="tank"):
                 else:
                     n_ignore += 1
 
-            # physical-anomaly safety net (detector-independent): a digital-twin
-            # monitor contains on an imminent hazard even without a high-confidence
-            # alert, so an attack whose traffic is indistinguishable from legitimate
-            # (e.g. a compromised operator station) is still caught. Guarded by the
-            # authenticated-maintenance exception so legitimate manual work is spared.
-            if params.get("physics_trigger") and not reverted:
-                netm = tank.inflow - tank.outflow
-                lvlm = tank.level + rng.gauss(0, params.get("sensor_noise", 0.0))
-                pst_mon = p.pst(params["pst_kind"], lvlm, netm,
-                                _reg(p, spoof=params.get("spoof", False)))
-                pst_mon = _integrity_gate(p, pst_mon, lvlm, netm, params)
-                eta = q.wait_estimate(t) + params["handle_s"]
-                authed = params.get("maint_guard") and (t < maint_until)
-                if pst_mon < params["k"] * eta and not authed:
+            # physical-anomaly monitor (detector-independent): contains on an imminent
+            # hazard even without an alert above the floor, so an attack whose traffic
+            # is indistinguishable from legitimate operation (a compromised operator
+            # station) is still caught. Authenticated maintenance is exempt.
+            if params["physics_trigger"]:
+                authed = params["maint_guard"] and (t < maint_until)
+                if not authed and resp.urgent(pst_now(), q.wait_estimate(t),
+                                              params["handle_s"], params["k"]):
                     n_contain += 1
-                    _contain(p, t); reverted = True; safe_until = t + RECOVERY_S
-                    if contain_t is None:
-                        contain_t = t
+                    if attack_active and not reverted:
+                        _contain(p, t); reverted = True; safe_until = t + RECOVERY_S
+                        hmi_block_until = _station_cost(attack, t, hmi_block_until, params)
+                        if contain_t is None:
+                            contain_t = t
+                    else:                            # nothing malicious to revert: a false containment
+                        false_contain += 1
+                        _contain(p, t); safe_until = t + RECOVERY_S
+                        maint_until = min(maint_until, t); in_maint = False
+                        lock = RECOVERY_S if params["graded"] else params["handle_s"]
+                        hmi_block_until = max(hmi_block_until, t + lock)
+
+        p.scan(t, DT)
+        if tank.level >= HH or tank.level <= LL:
+            hazard_s += DT
+        if t < hmi_block_until:
+            hmi_lost_s += DT
 
         # analyst decisions that are ready
         still = []
         for ready, was_attack in pending:
             if t >= ready:
                 if was_attack and not reverted:
-                    if rng.random() < params.get("analyst_miss", 0.0):
+                    if rng_q.random() < params["analyst_miss"]:
                         pass                 # analyst wrongly clears a real attack
                     else:
                         _contain(p, t); reverted = True; safe_until = t + RECOVERY_S
+                        hmi_block_until = _station_cost(attack, t, hmi_block_until, params)
                         if contain_t is None:
                             contain_t = t
                 # false positive: analyst clears it; no action
             else:
                 still.append((ready, was_attack))
         pending = still
-        t += DT
 
     return {
         "attack": attack, "policy": policy, "seed": seed, "proc": proc,
@@ -201,9 +240,18 @@ def run(attack, policy, seed, params, proc="tank"):
         "time_to_contain_s": round(contain_t - ATTACK_AT_S, 1) if contain_t is not None else None,
         "n_alerts": n_alerts, "n_contain": n_contain, "n_defer": n_defer,
         "n_ignore": n_ignore, "false_contain": false_contain,
-        "stealth": params.get("stealth", 0.0), "pst_kind": params["pst_kind"],
+        "stealth": params["stealth"], "pst_kind": params["pst_kind"],
         "handle_s": params["handle_s"], "servers": params["servers"],
     }
+
+
+def _station_cost(attack, t, hmi_block_until, params):
+    """Containing a compromised operator station blocks that station itself, so the
+    operator loses control on it until an analyst reviews and restores it. For
+    attacks launched from a separate attacker host this costs nothing."""
+    if attack == "stealth_setpoint":
+        return max(hmi_block_until, t + params["handle_s"])
+    return hmi_block_until
 
 
 def _integrity_gate(p, pst_s, lvl_rep, net, params):
@@ -256,7 +304,7 @@ def main():
     ap.add_argument("--proc", default="tank")
     a = ap.parse_args()
     params = dict(servers=a.servers, handle_s=a.handle_s, c_lo=a.c_lo, c_hi=a.c_hi,
-                  k=a.k, pst_kind=a.pst_kind, stealth=a.stealth, p_maint=0.015, p_setpt=0.05,
+                  k=a.k, pst_kind=a.pst_kind, stealth=a.stealth,
                   sensor_noise=a.sensor_noise, spoof=a.spoof, analyst_miss=a.analyst_miss,
                   handle_cv=a.handle_cv)
     attacks = ["setpoint", "pump_on", "pump_off", "scan"]

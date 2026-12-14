@@ -1,8 +1,11 @@
 """Reproduce the paper's additional experiments and save one CSV each:
-  drift.csv        - multi-stage slow setpoint-drift attack, all policies
+  drift.csv        - multi-stage slow setpoint-drift attack, all policies, at
+                     analyst handling times of 120, 240 and 360 s
   analyst_cv.csv   - variable analyst handling time (+ misses)
   graded.csv       - graded action tier vs full containment
   maint_guard.csv  - authenticated-maintenance guard under heavy maintenance
+  detector_evading.csv - compromised operator station + physical-anomaly monitor
+  monitor_stealth.csv  - the monitor under attacker stealth
 Run: python3 experiments.py --out ../../results/extra --seeds 40
 """
 import argparse
@@ -17,8 +20,8 @@ ALL = ["always_auto", "always_human", "confidence", "capacity", "pst_aware"]
 
 def base(**kw):
     p = dict(servers=1, handle_s=120.0, c_lo=0.4, c_hi=0.8, k=1.5, pst_kind="lookahead",
-             stealth=0.0, p_maint=0.015, p_setpt=0.05, handle_cv=0.0, analyst_miss=0.0,
-             graded=False, maint_guard=False, spoof=False, spoof_level=False, integrity=False)
+             stealth=0.0, handle_cv=0.0, analyst_miss=0.0,
+             graded=False, spoof=False, spoof_level=False, integrity=False)
     p.update(kw)
     return p
 
@@ -41,22 +44,29 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="/home/claude/eaai/results/extra")
     ap.add_argument("--seeds", type=int, default=40)
+    ap.add_argument("--only", default="", help="run a single block, e.g. drift")
     a = ap.parse_args()
     S = range(a.seeds)
 
-    # drift (multi-stage). Also include the overt setpoint for contrast.
+    # drift (multi-stage), at the default and at higher analyst load. Also include
+    # the overt setpoint attack for contrast.
     rows = []
-    for atk in ("drift", "setpoint"):
-        for pol in ALL:
-            for s in S:
-                r = sim.run(atk, pol, s, base()); r["cond"] = atk; rows.append(r)
+    for hs in (120.0, 240.0, 360.0):
+        for atk in ("drift", "setpoint"):
+            for pol in ALL:
+                for s in S:
+                    r = sim.run(atk, pol, s, base(handle_s=hs)); r["cond"] = atk; rows.append(r)
     write(rows, os.path.join(a.out, "drift.csv"))
-    print("drift attack, hazard / hmi_lost:")
-    for pol in ALL:
-        dr = [r for r in rows if r["policy"] == pol and r["cond"] == "drift"]
-        hz = sum(float(r["hazard_s"]) for r in dr) / len(dr)
-        hm = sum(float(r["hmi_lost_s"]) for r in dr) / len(dr)
-        print(f"  {pol:13s} hz={hz:.1f} hmi={hm:.1f}")
+    print("drift attack, hazard / hmi_lost, by analyst handling time:")
+    for hs in (120.0, 240.0, 360.0):
+        for pol in ALL:
+            dr = [r for r in rows if r["policy"] == pol and r["cond"] == "drift"
+                  and abs(float(r["handle_s"]) - hs) < 1e-9]
+            hz = sum(float(r["hazard_s"]) for r in dr) / len(dr)
+            hm = sum(float(r["hmi_lost_s"]) for r in dr) / len(dr)
+            print(f"  handle={hs:5.0f} {pol:13s} hz={hz:.1f} hmi={hm:.1f}")
+    if a.only == "drift":
+        return
 
     # variable analyst handling time (+misses) at default
     rows = []
@@ -107,7 +117,19 @@ def main():
             r = sim.run(atk, "pst_aware", s, base(physics_trigger=True, maint_guard=True))
             r["variant"] = "pst_physics"; r["cond"] = atk; rows.append(r)
     write(rows, os.path.join(a.out, "detector_evading.csv"))
-    print("wrote drift.csv, analyst_cv.csv, graded.csv, maint_guard.csv, detector_evading.csv to", a.out)
+
+    # physical-anomaly monitor under attacker stealth: thinned traffic can fall below
+    # the alert floor; the monitor does not depend on the alert
+    rows = []
+    for st in (0.0, 0.4, 0.8):
+        for var, extra in (("base", {}), ("pst_physics", {"physics_trigger": True})):
+            for atk in ("setpoint", "pump_on", "pump_off", "scan"):
+                for s in S:
+                    r = sim.run(atk, "pst_aware", s, base(stealth=st, **extra))
+                    r["variant"] = var; rows.append(r)
+    write(rows, os.path.join(a.out, "monitor_stealth.csv"))
+    print("wrote drift.csv, analyst_cv.csv, graded.csv, maint_guard.csv, detector_evading.csv, "
+          "monitor_stealth.csv to", a.out)
 
 
 if __name__ == "__main__":

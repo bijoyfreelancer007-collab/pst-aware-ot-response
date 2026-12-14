@@ -92,3 +92,52 @@ Full line-by-line reviewer pass; every cited number cross-checked vs CSVs. Fixes
 9-10 [FIXED] Live table n=1 deterministic stated; figures regenerated with
    hyphenated policy names.
 Result: 16 pages, 0 LaTeX errors, 0 undefined refs. All numbers match CSVs.
+
+## Round 3 - PDF line-by-line review fixes, 14 Dec 2026
+21 findings from a full read of the compiled PDF, plus one new modelling issue found
+while fixing them (#22). All numbers regenerated; tools/paper_numbers.py prints every
+number quoted in the paper (results/paper_numbers.txt).
+1. [FIXED] Harness bug: a finished maintenance episode could leave the pump stuck on
+   during another attack (scan runs showed hazard). Paper's "benign maintenance
+   excursion" explanation removed.
+2. [FIXED] Containing a compromised operator station now costs that station's control
+   until analyst review (~120 s), reported honestly.
+3. [FIXED] Time-to-hazard figures corrected (tank ~80 s fill / ~112 s drain from 550 mm;
+   50-150 s across the band; vessel 17-20 s).
+4. [FIXED] References: [4] Asiri et al. 2025 C&S (survey numbers 95%/90% verified),
+   Le & Stadler exact title, Mern et al. DSN-W 2022 authors, RAIL = Wasif et al.
+   VehicleSec 2026, {IEC} capitalisation, SWaT/WADI mis-citation removed. Added and
+   verified: Alahmadi 2022, Giraldo 2018, Urbina 2016, Cardenas 2011, Piedrahita 2018,
+   Babar 2026. New related-work paragraph separates the monitor from physics-based
+   detection (novelty = PST decides automate vs defer).
+5. [FIXED] Title and abstract without undefined acronyms; abstract 244 words; AI
+   contribution and engineering application stated explicitly (EAAI desk-reject rules).
+6. [FIXED] Policy is now a numbered Algorithm 1 float (OnAlert + EveryWindow + Urgent).
+7. [FIXED] 95% bootstrap CIs (per-seed, n=40) in the main table; tank and vessel in one
+   table; per-attack table for both processes; unserved demand reported in text.
+8. [FIXED] Results regrouped into themed subsections; new 2x2 sweep figures with CI
+   bands (tank and vessel); figure order follows the text.
+9. [FIXED] Presentation: no double periods, hidelinks, xurl (URL overflow), sorted
+   compressed citations, no sentence starts with a lowercase policy name.
+10. [FIXED] Elsevier declarations: GenAI declaration with the official title, tool,
+    purpose and oversight; AI-assisted code described in Methods; CRediT; Funding;
+    Data availability; separate highlights file (5 bullets, <=85 chars).
+22. [FIXED, NEW] Modelling realism of the harness:
+    a. Decisions now read the PLC state AFTER the window's writes (before: a benign
+       maintenance alert was evaluated before its manual-mode write took effect,
+       which flattered PST-aware's false-containment rate).
+    b. Benign high-confidence alerts split into unannounced engineering actions (no
+       process effect) and announced, authenticated maintenance (moves the process);
+       the maintenance exception applies to EVERY policy. Without it, PST-aware
+       contains almost every maintenance run (reported in sec:maint).
+    c. "No hazard predicted within the horizon" is never urgent, however long the
+       queue (before: a long queue alone could trigger containment).
+    d. Common random numbers across policies; integer time steps; attack starts
+       mid-window (122.5 s) so no detector/monitor window is aligned with it.
+    e. RL baseline evaluated under score shift (stealth) and load shift: the no-PST
+       agent fits the training score bands (non-monotone rule) and fails at stealth
+       0.8 (11.9 s hazard vs 3.8 with PST, 3.1 rule). Claim reworded accordingly.
+    f. Integrity gate: with control-state + level spoofing PST-aware degrades exactly
+       to always-human (66.0 s), i.e. fails toward the human, stated honestly.
+    g. k has no effect in [1,5] in this testbed; stated with the reason.
+Result: 20 pages (review format), 0 LaTeX errors, 0 undefined references.

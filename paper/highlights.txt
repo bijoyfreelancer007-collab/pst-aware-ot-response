@@ -1,0 +1,7 @@
+Highlights
+
+- Alerts are contained automatically only when a human analyst cannot act in time
+- Remaining process safety time is estimated by a fast model-based look-ahead
+- Confidence thresholds defer weakly detected attacks until they reach a hazard
+- A reinforcement-learning agent matches the policy only with the safety-time input
+- A physical monitor contains attacks whose network traffic looks fully legitimate

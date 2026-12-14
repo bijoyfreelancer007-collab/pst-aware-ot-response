@@ -1,0 +1,6 @@
+Paired significance tests (../../results/tank/main.csv), n=40 seeds:
+  pst_aware    vs confidence   [hazard_s     ] mean(A-B)= -24.06 95%CI[-30.10,-19.02] p=1.8e-12 cliff=-1.00
+  pst_aware    vs always_human [hazard_s     ] mean(A-B)= -66.00 95%CI[-72.92,-59.59] p=1.8e-12 cliff=-1.00
+  pst_aware    vs always_auto  [hmi_lost_s   ] mean(A-B)=-154.84 95%CI[-169.69,-140.47] p=3.6e-08 cliff=-1.00
+  pst_aware    vs always_auto  [false_contain] mean(A-B)=  -1.68 95%CI[ -1.82, -1.54] p=3.2e-08 cliff=-1.00
+  pst_aware    vs capacity     [hmi_lost_s   ] mean(A-B)= -52.84 95%CI[-62.53,-43.59] p=3.3e-08 cliff=-0.96

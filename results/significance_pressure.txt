@@ -1,0 +1,6 @@
+Paired significance tests (../../results/pressure/main.csv), n=40 seeds:
+  pst_aware    vs confidence   [hazard_s     ] mean(A-B)= -32.73 95%CI[-35.45,-30.24] p=3.6e-08 cliff=-1.00
+  pst_aware    vs always_human [hazard_s     ] mean(A-B)=-107.06 95%CI[-113.01,-101.41] p=3.6e-08 cliff=-1.00
+  pst_aware    vs always_auto  [hmi_lost_s   ] mean(A-B)=-159.97 95%CI[-173.53,-145.94] p=3.6e-08 cliff=-1.00
+  pst_aware    vs always_auto  [false_contain] mean(A-B)=  -1.74 95%CI[ -1.93, -1.56] p=3.2e-08 cliff=-1.00
+  pst_aware    vs capacity     [hmi_lost_s   ] mean(A-B)= -59.31 95%CI[-70.31,-48.44] p=1.0e-07 cliff=-0.93

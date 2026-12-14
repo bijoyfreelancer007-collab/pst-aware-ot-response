@@ -20,7 +20,7 @@ ATTACKS = ["setpoint", "pump_on", "pump_off", "scan"]
 
 def base_params(**kw):
     p = dict(servers=1, handle_s=120.0, c_lo=0.4, c_hi=0.8, k=1.5,
-             pst_kind="lookahead", stealth=0.0, p_maint=0.015, p_setpt=0.05)
+             pst_kind="lookahead", stealth=0.0,)
     p.update(kw)
     return p
 

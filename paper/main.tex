@@ -1,22 +1,31 @@
-%% EAAI submission -- elsarticle, review single-column.
+%% EAAI submission -- elsarticle, review, single-column.
 %% Special issue: Human-Centered and Trustworthy AI for Cybersecurity in
 %% Cyber-Physical Systems. Publishing route: subscription (no APC).
 \documentclass[review,3p,times]{elsarticle}
-\usepackage{lineno,hyperref}
+\usepackage{lineno}
 \usepackage{amsmath,amssymb}
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{algorithm}
 \usepackage{algpseudocode}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
 \modulolinenumbers[5]
+\biboptions{sort&compress}
+
+\newcommand{\pol}[1]{\textsf{#1}}            % policy names
+\newcommand{\PST}{\mathrm{PST}}
+\newcommand{\clo}{c_{\mathrm{lo}}}
+\newcommand{\chigh}{c_{\mathrm{hi}}}
+\algrenewcommand\algorithmicrequire{\textbf{Input:}}
 
 \journal{Engineering Applications of Artificial Intelligence}
 
 \begin{document}
 \begin{frontmatter}
 
-\title{Process-Safety-Time-Aware Deferral: Deciding When an AI Should Contain a
-Network Intrusion and When It Should Ask a Human in Cyber-Physical Systems}
+\title{Process-Safety-Time-Aware Deferral: Deciding When to Contain a Network
+Intrusion Automatically and When to Ask a Human Analyst in Cyber-Physical Systems}
 
 \author[fi]{Bijoy K. Chowdhury}
 \ead{bijoy@fredbd.com}
@@ -24,739 +33,927 @@ Network Intrusion and When It Should Ask a Human in Cyber-Physical Systems}
   country={Bangladesh}}
 
 \begin{abstract}
-Machine-learning intrusion detection is increasingly deployed in the
-operational-technology (OT) networks that run physical processes, but detection
-is only half of network detection and response: once an alert fires, a system
-must decide whether to contain the suspected intrusion automatically or defer it
-to a human analyst. In OT this decision is sharper than in IT, because a wrong
-automatic action can itself drive the physical process into an unsafe state,
-while waiting for a human can let a real attack reach a hazard first. Human--AI
-deferral work for security operations ignores the physical process and its time
-to hazard; automated OT response work ignores the human analyst and the cost of
-wrong automatic actions. We make the response decision depend on how much time
-the process actually has. The proposed policy compares, per alert, the estimated
-remaining process safety time (PST) against the estimated time for a human to
-respond, and contains automatically only when there is not enough time for a
-human. PST is estimated by a fast model-based look-ahead over the current control
-state, which separates ordinary in-band operation (long PST) from an active
-manipulation (short PST). We build a reproducible, containerised Modbus/TCP
-testbed and a closed-loop harness in which a real network detector scores real
-per-window traffic features, and evaluate five policies across attack type,
-attacker stealth, analyst load, confidence threshold, telemetry integrity, a
-\emph{second} process with different nonlinear dynamics, and a \emph{learned}
-detector. A confidence threshold is unsafe whenever a dangerous attack is only
-weakly detected relative to the threshold: it defers such attacks and they reach a
-hazard (up to $105$~s per run as analysts slow down, and on a slow multi-stage
-setpoint drift that reads as a single benign write). Lowering the threshold to
-catch them raises false containments to the always-automatic level, so no single
-threshold reaches both low hazard and low disruption. The PST-aware policy keeps
-the process out of hazard with little operational disruption across these
-conditions, including on a second nonlinear process, because it acts on physical
-urgency rather than detector confidence; paired tests confirm the gaps are
-significant. Crucially, when an attack's traffic is identical to a legitimate
-operator action -- which no detector can flag -- a physical-anomaly trigger still
-contains it on physical urgency alone, while every confidence-gated policy, with a
-hand-tuned or a learned detector, sits in hazard. A learned (reinforcement-learning) response agent given the PST
-feature recovers the same safe corner, while the same agent \emph{without} the PST
-feature cannot, isolating the PST signal as the source of the advantage. A graded
-action tier makes the policy's rare mistakes far less disruptive; an
-authenticated-maintenance exception removes containment of legitimate manual work;
-and an integrity gate defends the PST estimate against control-state spoofing,
-though a stronger attacker that also spoofs the level sensor defeats it, which
-needs an independent sensor. Live runs of the full response loop across all
-physical attacks confirm the behaviour. All code and the testbed are released.
+Machine-learning intrusion detectors increasingly protect the networks that
+control physical processes, yet every alert needs a response decision: contain
+the suspected intrusion automatically, or defer it to a human analyst. In
+industrial control both choices carry physical risk: a wrong automatic action
+disrupts legitimate operation, while a deferred attack can reach a hazard before
+the analyst responds. The artificial-intelligence contribution of this paper is a
+human--machine deferral policy for this decision. For each alert it estimates the
+remaining process safety time, the time left before a hazard, by a fast
+model-based look-ahead of the current control state, and contains automatically
+only when the expected analyst response is slower. A detector-independent monitor
+applies the same rule when no alert fires. The engineering application is
+intrusion response in industrial process control, evaluated in closed loop on a
+containerised Modbus testbed with a water-storage tank and a nonlinear gas
+pressure vessel. Over 40 seeds, the policy kept the tank out of hazard with
+2.8~s of lost operator control per run; a confidence threshold spent 24.1~s in
+hazard, and containing every alert cost 158~s of lost control. No threshold
+achieved both. The advantage held on the vessel and grew with analyst load; with a
+well-calibrated learned detector the threshold was equally safe. A
+reinforcement-learning agent without the safety-time input failed when detector
+scores shifted. An attack from a compromised operator station evaded both
+detectors; only the monitor contained it. Live testbed runs reproduced the
+ordering.
 \end{abstract}
 
 \begin{keyword}
-network detection and response \sep intrusion response \sep human--AI teaming
-\sep learning to defer \sep industrial control systems \sep process safety time
-\sep trustworthy AI
+Intrusion response \sep Human--machine teaming \sep Learning to defer \sep
+Industrial control systems \sep Process safety time \sep Cyber-physical systems
+security
 \end{keyword}
 \end{frontmatter}
 
 \linenumbers
 
+%% ===========================================================================
 \section{Introduction}\label{sec:intro}
-Operational-technology (OT) networks that monitor and control physical processes
-are increasingly targeted by cyber-attacks, and machine-learning (ML) intrusion
-detection is now a common defensive layer. Detection, however, is only half of
-network detection and response (NDR). Once an alert fires, a response decision
-must be made: contain the suspected intrusion now -- for example by blocking the
-source and reverting a manipulated command -- or defer the alert to a human
-analyst.
+Operational-technology (OT) networks connect the programmable logic controllers
+(PLCs) and operator stations that run physical processes such as water treatment,
+gas supply and manufacturing. They are increasingly targeted, and
+machine-learning intrusion detection is now a common defensive layer. Detection,
+however, is only half of network detection and response. Once an alert fires, a
+response decision must be made: contain the suspected intrusion now, for example
+by blocking its source and reverting a manipulated command, or defer the alert to
+a human analyst.
 
-In IT security operations this is cast as alert triage or ``learning to defer'':
-an automatic classifier handles routine cases and defers uncertain ones to
-analysts \cite{madras2018defer,mozannar2020defer,jalalvand2025l2dhf}. In OT the
+In information-technology (IT) security operations this decision is treated as
+alert triage. Analysts face a large volume of alerts, most of which are benign or
+already explained \cite{alahmadi2022falsepositives}, and ``learning to defer''
+lets an automatic classifier handle routine cases while routing uncertain ones to
+a human \cite{madras2018defer,mozannar2020defer,jalalvand2025l2dhf}. In OT the
 decision is sharper for two coupled reasons. First, a \emph{secure} state and a
-\emph{safe} state are not the same and can conflict: a containment action such as
-isolating a controller or forcing a safe state can itself push a physical process
-toward an unsafe condition. Second, deferral is not free of physical risk: while
-an alert waits in an analyst's queue the process keeps evolving, so a real
-manipulation can reach a hazard before a human looks at it. Surveys of OT
-practitioners nonetheless strongly favour keeping a human in the loop for
-consequential actions \cite{frontline2024ics}.
+\emph{safe} state are not the same: isolating a controller or overriding a
+command can itself disturb the process or take control away from a legitimate
+operator. Second, deferral is not free of physical risk: while an alert waits in
+an analyst's queue the process keeps evolving, so a real manipulation can reach a
+hazard before a human looks at it. OT practitioners nonetheless want a human in
+the loop. In two surveys of industrial-control-system (ICS) practitioners (32 and
+20 respondents), Asiri et al.\ found that $95\%$ supported human involvement in
+detection and preliminary analysis and $90\%$ considered manual validation of
+automated alerts necessary before further action \cite{asiri2025frontline}. The
+practical question is therefore not whether to keep the human, but \emph{when}
+automation must act without waiting for one.
 
-Two bodies of work each address one half of this problem. Human--AI deferral for
-security operations \cite{jalalvand2025l2dhf,madras2018defer,mozannar2020defer}
-models analyst workload and detector confidence but evaluates on IT alert
-benchmarks with no physical process and no time to hazard. Automated OT intrusion
-response \cite{le2026otresponse,mern2021autonomous} acts on the process but does
-not model a human analyst, analyst capacity, or the service cost of wrong
-automatic actions, and typically excludes safety constraints. The idea of a
-bounded window within which a protective action must complete is standard in
-functional safety, where it is the process safety time (PST)
-\cite{iec61511,pstpractice2026}; a related time-to-collision cue blends control
-authority in autonomous vehicles \cite{saxena2026railhitl}; but PST has not been
-used to decide security-alert deferral.
+Two bodies of work each address one half of this question. Human--AI deferral for
+security operations \cite{madras2018defer,mozannar2020defer,jalalvand2025l2dhf}
+models detector confidence and analyst workload, but is evaluated on IT alert data
+with no physical process and no notion of time to hazard. Automated intrusion
+response for OT \cite{le2026otresponse,mern2021autonomous,babar2026hrl} acts on the
+process, but does not model a human analyst, the analyst's capacity, or the
+service cost of a wrong automatic action; Le and Stadler state explicitly that
+their agent does not yet consider operational safety \cite{le2026otresponse}.
+Functional-safety engineering already has the missing quantity: the process safety
+time (PST), the interval within which a protective action must complete before a
+deviation becomes a hazard \cite{iec61511,modi2026pst}. A related time-to-collision
+cue blends human and automatic authority in vehicle intrusion response
+\cite{wasif2026rail}. To our knowledge, PST has not been used to decide whether a
+security alert in an industrial process should be handled automatically or by a
+human.
 
-\paragraph{Contributions.} (i) A deferral policy that, per alert, compares the
-estimated remaining PST against the estimated human response time and contains
-automatically only when a human cannot act in time; (ii) a PST estimator based on
-a fast model-based look-ahead over the current control state, distinguishing
-in-band operation from an active manipulation; (iii) a reproducible, containerised
-OT testbed and a closed-loop harness in which a \emph{real} detector scores real
-per-window traffic features; and (iv) an evaluation that characterises \emph{when}
-the policy helps, across attack type, attacker stealth, analyst load, confidence
-threshold, telemetry integrity, a second process with different nonlinear
-dynamics, and a learned detector, with paired significance tests. We additionally
-(v) compare against a learned reinforcement-learning response agent, finding it
-recovers the policy's performance only when given the PST feature; (vi) add a
-graded action tier and an authenticated-maintenance exception that cut the cost of
-the policy's mistakes; (vii) harden the PST estimate against state spoofing and
-state the residual that needs an independent sensor; and (viii) show that an attack
-whose traffic is indistinguishable from a legitimate operator action defeats every
-confidence-based policy regardless of detector, and that a physical-anomaly trigger
-contains it on physical urgency alone. We report honestly the regimes where
-simpler policies already suffice, and show that PST-aware deferral earns its
-advantage exactly where a confidence threshold cannot: dangerous attacks that are
-weakly detected relative to the containment threshold, attacks indistinguishable
-from legitimate traffic, and overloaded analysts.
+This paper makes that decision depend on how much time the process actually has.
+For each alert, the proposed policy estimates the remaining PST with a fast
+model-based look-ahead of the current control state, estimates the time a human
+analyst needs to respond from the current queue, and contains automatically only
+when the human cannot act in time; otherwise it defers. The same comparison,
+evaluated every few seconds by a monitor that does not use the detector, catches
+manipulations that the detector cannot see.
 
+\paragraph{Contributions}
+(i) \emph{Method.} A deferral policy for intrusion response in cyber-physical
+systems that combines a learned or hand-built detector's alert, a model-based
+look-ahead estimate of the remaining PST, and a queueing estimate of analyst
+response time into one interpretable rule (Algorithm~\ref{alg:policy}), together
+with a detector-independent physical-anomaly monitor, an authenticated-maintenance
+exception, and a telemetry integrity gate.
+(ii) \emph{Engineering artefact.} A reproducible, containerised Modbus/TCP
+testbed and a closed-loop harness in which a real network detector scores real
+per-window traffic features and the process reacts to every response action;
+all code, results and figures are released.
+(iii) \emph{Evaluation.} A study on two processes with different dynamics and two
+detector families of when the policy helps and when it does not, across attacker
+stealth, analyst load, confidence threshold, analyst error and variability, a slow
+multi-stage attack, telemetry spoofing, and an attack whose traffic is
+indistinguishable from legitimate operation, with paired significance tests and
+live runs of the full response loop. (iv) \emph{Evidence on what carries the
+benefit.} A reinforcement-learning (RL) response agent trained without the PST
+input fits the training distribution of detector scores but fails when the scores
+shift, whereas with the PST input it remains safe; an ablation shows that a
+look-ahead, rather than an instantaneous-rate, estimate of PST is necessary.
+
+Section~\ref{sec:related} reviews related work, Section~\ref{sec:problem} states
+the problem and threat model, Section~\ref{sec:testbed} describes the testbed,
+Section~\ref{sec:method} the policy, Section~\ref{sec:setup} the experimental
+setup, and Section~\ref{sec:results} the results. Section~\ref{sec:discussion}
+discusses limitations and Section~\ref{sec:conclusion} concludes.
+
+%% ===========================================================================
 \section{Related work}\label{sec:related}
-\paragraph{Human--AI deferral and alert triage.} Learning to defer jointly learns
-a predictor and a rule that routes uncertain cases to a human
-\cite{madras2018defer,mozannar2020defer}; recent security work adapts deferral to
-analyst feedback and workload \cite{jalalvand2025l2dhf}. These methods are
-evaluated on IT alert data with no physical process, so they cannot weigh the
-physical cost of waiting or of a wrong automatic action.
+\paragraph{Human--AI deferral and alert triage}
+Learning to defer jointly trains a predictor and a rule that routes uncertain
+cases to a human expert \cite{madras2018defer,mozannar2020defer}. In security
+operations, Jalalvand et al.\ adapt deferral to analyst feedback with deep RL
+\cite{jalalvand2025l2dhf}, and qualitative work documents how alert volume and
+benign triggers burden analysts \cite{alahmadi2022falsepositives}. These methods
+decide on the basis of confidence and workload; with no physical process, they
+cannot weigh the physical cost of waiting or of a wrong automatic action.
 
-\paragraph{Automated response in OT/ICS.} RL response agents have been proposed
-for ICS, including POMDP formulations over network observations with reset-style
-actions \cite{le2026otresponse} and attention-based agents for large networks
-\cite{mern2021autonomous}. They act on the process but model neither a human
-analyst nor the service cost of wrong actions, and \cite{le2026otresponse}
-explicitly excludes safety constraints. Our policy is complementary: it decides
+\paragraph{Automated intrusion response in industrial control}
+Deep-RL agents have been proposed for autonomous mitigation in industrial control
+networks \cite{mern2021autonomous}; Le and Stadler formulate OT intrusion response
+as a partially observed decision problem with reset-style actions
+\cite{le2026otresponse}; and Babar et al.\ use hierarchical RL to adapt detection
+thresholds and response in industrial cyber-physical systems \cite{babar2026hrl}.
+Piedrahita et al.\ show how virtualised network functions can respond
+automatically to attacks on sensors and controllers \cite{piedrahita2018virtual}.
+These systems act on the process, but none models a human analyst whose response
+takes time, nor uses the process's remaining time to hazard to decide between
+automatic and human handling. Our policy is complementary: it decides
 \emph{whether} to act automatically or involve a human and could sit in front of
-such an agent. We also train an RL agent as a baseline for the deferral decision
-itself (Section~\ref{sec:rl}) and use it to isolate the value of the PST feature.
+any of these responders. We also train an RL agent for the deferral decision
+itself (Section~\ref{sec:rl}) to test what information such an agent needs.
 
-\paragraph{ICS security testbeds and datasets.} Public ICS security datasets and
-testbeds -- SWaT and WADI \cite{mathur2016swat,goh2016swatdataset}, the Morris
-Modbus data sets \cite{morris2014icsdata}, and IT benchmarks such as CICIDS
-\cite{sharafaldin2018cicids} -- are built for \emph{detection}: they are recorded
-(open-loop) traces against which a classifier is scored. They cannot evaluate a
-\emph{response} decision, because the moment a response acts (blocking a source,
-reverting a write, forcing a safe state) the physical trajectory diverges from the
-recording, so a closed-loop process model is required. This motivates our
-containerised testbed and closed-loop harness, which pair a real detector with a
-process that reacts to the response; we reuse standard attack types (setpoint,
-pump, scan) from that literature.
+\paragraph{Physics-based attack detection and response}
+Monitoring the physical process with a model of its dynamics is an established
+way to detect attacks on control systems \cite{cardenas2011pcs,giraldo2018survey}.
+Urbina et al.\ show that attacks which stay below such detectors can still cause
+damage and propose metrics for the impact of stealthy attacks
+\cite{urbina2016stealthy}, and C\'ardenas et al.\ already noted that automatic
+response must not itself drive the process to an unsafe state
+\cite{cardenas2011pcs}. Our physical-anomaly monitor belongs to this tradition in
+that it uses a process model, but its role is different: it does not classify an
+attack. It reuses the deferral rule's single time comparison so that a
+manipulation which no network detector flags still triggers containment exactly
+when a human could not respond in time. The novelty of this paper lies in using
+the remaining time to hazard to choose between automatic and human response, not
+in physics-based detection.
 
-\paragraph{Process safety time and handover.} Functional-safety practice defines
-PST as the interval between a deviation and the onset of a hazard and uses it to
-judge whether an automatic or manual action is feasible
-\cite{iec61511,pstpractice2026}. A time-to-collision cue blends human and
-automatic authority in driving \cite{saxena2026railhitl}, without modelling
-analyst delay or capacity. To our knowledge PST has not been used to decide
-deferral of security alerts in OT.
+\paragraph{Industrial-control security testbeds and datasets}
+Public datasets and testbeds such as SWaT \cite{mathur2016swat,goh2016swatdataset},
+the Mississippi State Modbus data sets \cite{morris2014icsdata}, and IT benchmarks
+such as CIC-IDS2017 \cite{sharafaldin2018cicids} are built for \emph{detection}:
+they are recorded traces against which a classifier is scored. They cannot
+evaluate a \emph{response} decision, because once a response acts (blocking a
+source, reverting a write, forcing a safe state) the physical trajectory diverges
+from the recording. A closed-loop process model is therefore required, which
+motivates our testbed and harness; we reuse standard attack types (setpoint
+change, forced actuator, reconnaissance scan) from this literature.
 
+\paragraph{Process safety time and handover of authority}
+In functional safety, PST is the time between a fault or deviation and the onset
+of a hazard, and it bounds whether an automatic or a manual protective action is
+feasible \cite{iec61511,modi2026pst}. In vehicles, the RAIL framework uses a
+time-to-collision cue to blend human and automatic authority during intrusion
+response \cite{wasif2026rail}; it does not model analyst queues or capacity.
+
+%% ===========================================================================
 \section{Problem setting and threat model}\label{sec:problem}
-We consider an OT network with the usual supervisory/control/physical layering.
+We consider an OT network with the usual supervisory, control and physical layers.
 PLCs run local control loops over a physical process; a human--machine interface
-(HMI) polls the PLCs and performs occasional legitimate operator actions; a
-network detector raises alerts from observed traffic; and a response engine
-chooses an action per alert. The attacker already has a foothold on the control
-network and issues Modbus/TCP writes to manipulate the process -- changing
-setpoints, forcing manual mode, starting/stopping a pump -- plus reconnaissance
-scans. We consider both overt single-step manipulations and a \emph{multi-stage}
-variant that slowly drifts a setpoint toward a hazard with one small, plausible
-write per window to stay under a threshold alarm (Section~\ref{sec:drift}). We
-also consider a \emph{compromised operator station} that issues a malicious
-setpoint write from within a normal polling session, so its traffic is identical
-to a legitimate operator action and no detector can flag it by traffic features
-(Section~\ref{sec:evading}).
-Attacks target availability and safety (driving the process to a hazard),
-consistent with the OT reality that manipulating control can be more damaging
-than the intrusion itself. We do not consider confidentiality attacks or
-compromise of a safety-instrumented layer; the testbed process has no separate
-safety-instrumented system (a stated simplification).
+(HMI) station polls the PLCs and performs occasional legitimate operator actions;
+a network detector raises alerts from observed traffic; and a response engine
+chooses an action for each alert. Deferred alerts go to a team of human analysts.
 
+The attacker already has a foothold on the control network and issues
+Modbus/TCP (Transmission Control Protocol) writes to manipulate the process:
+changing setpoints, forcing manual mode, or starting or stopping a pump; it may
+also run reconnaissance scans. We consider four kinds of attacker: (a) overt
+single-step manipulations from a separate attacker host; (b) the same
+manipulations with thinned traffic (``stealth''); (c) a multi-stage attacker that
+slowly drifts the setpoints toward a hazard with one small, plausible write per
+window; and (d) a compromised operator station that issues a malicious setpoint
+write from within its normal polling session, so that its traffic is identical
+to a legitimate operator action. Attacks target availability and safety, i.e.\
+driving the process to a hazard. We do not consider confidentiality attacks or
+compromise of a safety instrumented system; the testbed processes have no
+separate safety instrumented layer, which is a stated simplification.
+Section~\ref{sec:integrity} adds an attacker that also falsifies telemetry. We
+assume that planned manual maintenance is announced through an authenticated
+change-management channel that the attacker cannot forge.
+
+%% ===========================================================================
 \section{Testbed}\label{sec:testbed}
 The testbed is a set of Docker containers on an isolated internal bridge network;
-no attack traffic leaves the host. PLCs each control one physical process; an HMI
-polls them every $0.5$~s and performs legitimate setpoint changes and rare manual
-maintenance; an engineering workstation issues corrective commands; and an
-attacker host launches controlled attacks. A software PLC (Python standard
-library only) implements Modbus/TCP function codes 1--6, 15, 16
-\cite{modbusspec}, logs every request with its source address, and enforces a
-source block list.
+no attack traffic leaves the host. Each software PLC controls one process; the HMI
+polls the PLCs every $0.5$~s and performs legitimate setpoint changes and rare
+manual maintenance; an engineering workstation issues corrective commands; and an
+attacker host launches the attacks. The PLC (Python standard library only)
+implements Modbus/TCP function codes 1--6, 15 and 16 \cite{modbusspec}, logs every
+request with its source address, and enforces a source block list.
 
-\paragraph{Processes.} The primary process is a \emph{water tank}: level
-$0$--$1000$~mm (spill above $1000$); the pump adds $9$~mm/s; consumer demand is
-$4\pm1.5$~mm/s with slow sinusoidal and Ornstein--Uhlenbeck variation; automatic
-hysteresis control runs between a low and a high setpoint (nominal $400$/$700$~mm);
-a hazard is a high-high level ($\ge 950$~mm) or a low-low level ($\le 100$~mm).
-Time to hazard from a mid-band state is about $67$~s (forced pump-on), $105$~s
-(setpoint), and $165$~s (forced pump-off). To test generality we add a
-second process with different, faster, and \emph{nonlinear} dynamics: a
-\emph{gas pressure vessel} with the identical register map and control semantics,
-pressure $0$--$1000$~kPa, a compressor adding $60$~kPa/s when on, and an
-orifice-like nonlinear outflow proportional to $\sqrt{P}$ plus a small consumer
-load. Its hazards are over- and under-pressure ($\ge 950$, $\le 100$~kPa); a
-manipulation reaches a hazard in $17$--$20$~s, roughly four times faster than the
-tank. Because the register map and control semantics are shared, the attacker, HMI
-traffic, detector, and response policy use the same code paths across the two
-processes; only the physics differ.
+\paragraph{Processes}
+The primary process is a \emph{water-storage tank}: level $0$--$1000$~mm (spill
+above $1000$~mm); the pump adds $9$~mm/s; consumer demand is $4\pm1.5$~mm/s with
+slow sinusoidal and Ornstein--Uhlenbeck variation; and automatic hysteresis
+control runs between a low and a high setpoint (nominal $400$ and $700$~mm). A
+hazard is a high-high level ($\ge 950$~mm, overflow) or a low-low level
+($\le 100$~mm, loss of supply). From the middle of the band ($550$~mm) a forced
+pump-on or a malicious setpoint change reaches the high-high limit in about
+$80$~s and a forced pump-off reaches the low-low limit in about $112$~s; from the
+edges of the band these times range from $50$ to $150$~s. To test generality we
+add a second process with faster, \emph{nonlinear} dynamics: a \emph{gas pressure
+vessel} with the same register map and control semantics, pressure
+$0$--$1000$~kPa, a compressor adding $60$~kPa/s when on, an orifice-like outflow
+proportional to $\sqrt{P}$, and over- and under-pressure hazards at $950$ and
+$100$~kPa. A manipulation reaches a hazard in $17$--$20$~s, four to six times
+faster than in the tank. Because register map and control semantics are shared,
+the attacker, HMI traffic, detector and response policy use the same code paths
+on both processes; only the physics differ.
 
-\paragraph{Detector.} A sensor captures Modbus/TCP on the bridge and a parser
-reconstructs each message. The primary detector scores each (source, $5$~s window)
-from features such as write ratio, exception ratio, number of units and addresses
-probed, control-coil writes and setpoint writes, producing a confidence in
-$[0,1]$; it is a fixed hand-weighted logistic form, deliberately simple and
-imperfect, and is not the contribution. On the live testbed it fired on attacker
-traffic (one alert for a single setpoint write, thirteen for a sustained pump-on
-attack) with no false positives on benign HMI and background traffic. Crucially,
-on the real feature vectors a single setpoint write scores only $\approx 0.49$
-(weakly detected relative to the containment threshold), a forced pump $\approx
-0.82$, a scan $\approx 0.72$, normal polling $\approx 0.07$, a legitimate setpoint
-write $\approx 0.33$, and legitimate manual maintenance $\approx 0.70$ (a realistic
-high-confidence false positive). To show the response policy does not depend on
-this particular detector, we also train a \emph{learned} gradient-boosted detector
-of a different family on labelled windows (Section~\ref{sec:learneddet}).
+\paragraph{Detector}
+A sensor captures Modbus/TCP on the bridge and a parser reconstructs each message.
+The primary detector scores each (source, $5$~s window) pair from features such as
+write ratio, exception ratio, numbers of units and addresses probed, control-coil
+writes and setpoint writes, and outputs a confidence in $[0,1]$. It is a fixed,
+hand-weighted logistic model, deliberately simple and imperfect, and is not the
+contribution. On the live testbed it fired on attacker traffic (one alert for a
+single setpoint write, thirteen for a sustained pump-on attack) with no false
+positives on benign HMI and background traffic. On real feature vectors, a single
+malicious setpoint write scores only $\approx 0.49$ (weakly detected relative to
+a containment threshold of $0.8$), a forced pump $\approx 0.82$, a scan
+$\approx 0.72$, normal polling $\approx 0.07$, a legitimate setpoint write
+$\approx 0.33$, and operator-side control-coil writes, as in manual maintenance
+or a benign engineering action such as a coil test, $\approx 0.70$: a realistic
+high-confidence false positive. To show that the response policy does not depend
+on this detector, we also train a gradient-boosted classifier, a different model
+family, on labelled windows (Section~\ref{sec:learneddet}).
 
-\section{PST-aware deferral}\label{sec:method}
-\paragraph{Actions.} In OT, blocking the attacker's source does not undo a
-malicious register write: a changed setpoint or forced manual mode persists.
-Containment therefore couples a network action with a process action,
-$\textsc{Contain}=$ block source $+$ revert malicious writes $+$ short recovery
-hold. On a true attack this averts the hazard at negligible service cost; on a
-false positive it overrides a legitimate operator action (a \emph{false
-containment}) and briefly removes operator control. The alternative is
-\textsc{Defer}: enqueue to a human analyst, modelled as a queue of $m$ servers
-with handling time $\tau_h$. We later add a \emph{graded} containment tier
-(Section~\ref{sec:graded}) that reverts and flags a suspicious write without the
-sustained operator lockout, to reduce the cost of false containments.
+%% ===========================================================================
+\section{Process-safety-time-aware deferral}\label{sec:method}
+\paragraph{Actions}
+In OT, blocking the attacker's source does not undo a malicious register write: a
+changed setpoint or a forced manual mode persists. Containment therefore couples a
+network action with a process action: \textsc{Contain} blocks the source, reverts
+its writes to their last authorised values, and applies a short ($8$~s) safe hold.
+Until an analyst has reviewed a containment, the blocked source stays blocked;
+when the blocked source is the operator's HMI (a false containment, or a
+compromised operator station), the operator loses control from that station for
+the review period. The alternative is \textsc{Defer}: the alert joins a queue
+served by $m$ analysts with mean handling time $\tau_h$. A deferred true attack is
+contained when the analyst finishes; a deferred false positive is cleared.
 
-\paragraph{PST by look-ahead.} Given the current control state (setpoints,
-manual-mode and pump commands, valve/safe flags), we estimate PST by stepping the
-process dynamics forward under that fixed state (mean load, no noise) until the
-state first crosses a hazard threshold, or a horizon $H$ otherwise:
-$\mathrm{PST}=\min\{t\le H:\text{state}(t)\ \text{crosses HH or LL}\}$, else $H$.
-In-band hysteresis never crosses a threshold ($\mathrm{PST}=H$, safe to defer); a
-subverted setpoint or forced pump gives a short PST (act now). The look-ahead is a
-lightweight digital-twin projection, cheap enough to run per alert, and is defined
-per process from its own dynamics.
+\paragraph{Process safety time by look-ahead}
+Let $x$ be the measured process state (tank level or vessel pressure) and $u$ the
+current control state read from the PLC (setpoints, manual mode, actuator
+commands, valve and safe-hold flags). The estimator steps a model $f$ of the
+process forward from $x$ with $u$ held fixed and the load at its mean $\bar d$,
+without noise, and returns the time of the first crossing of a hazard limit,
+\begin{equation}\label{eq:pst}
+\widehat{\PST}(x,u)=\min\{\,t\le H:\ x(t)\ge x_{\mathrm{HH}}\ \text{or}\
+x(t)\le x_{\mathrm{LL}}\,\},\qquad \dot x=f(x,u,\bar d),\ x(0)=x,
+\end{equation}
+or the horizon $H=1200$~s if no crossing occurs, which we read as ``no hazard
+predicted''. In-band hysteresis control never crosses a limit, so the alert can
+safely wait; a subverted setpoint or a forced actuator gives a short
+$\widehat{\PST}$. The look-ahead is a lightweight digital-twin projection with a
+$0.5$~s step; a worst-case call takes about $0.4$~ms in pure Python, so it can run
+for every alert.
 
-\paragraph{Policy.} With detector confidence $c$, queue wait $w$, handling time
-$\tau_h$, human response time $\eta=w+\tau_h$, confidence floor $c_{\text{lo}}$
-and margin factor $k$:
+\paragraph{Policy}
+Let $c$ be the detector confidence, $w$ the current queue wait, and
+$\eta=w+\tau_h$ the expected human response time. The policy ignores alerts below
+a confidence floor $\clo$ and otherwise contains if and only if a hazard is
+predicted and $\widehat{\PST}<k\eta$, where $k\ge1$ is a safety margin;
+Algorithm~\ref{alg:policy} gives the full procedure. The rule is deliberately
+simple and interpretable: every automatic action can be explained to an operator
+as ``the process would reach a hazard in $T$~s, and an analyst needs about
+$\eta$~s''. Requiring a predicted hazard means that a long queue alone never
+triggers automation: if nothing is physically urgent, the alert waits for a human
+however busy the analysts are.
+
+\begin{algorithm}[!htbp]
+\caption{Process-safety-time-aware deferral. \textsc{OnAlert} runs for every
+detector alert; \textsc{EveryWindow} is the optional detector-independent
+physical-anomaly monitor; the integrity gate is optional.}
+\label{alg:policy}
 \begin{algorithmic}[1]
-\If{$c < c_{\text{lo}}$} \State \textbf{return} \textsc{Ignore} \EndIf
-\If{$\mathrm{PST} \ge k\,\eta$} \State \textbf{return} \textsc{Defer}
-  \Comment{a human can judge before a hazard}
-\Else{} \State \textbf{return} \textsc{Contain} \Comment{no time for a human}
-\EndIf
+\Require confidence floor $\clo$; margin factor $k$; mean analyst handling time
+$\tau_h$; process model $f$ with hazard limits; horizon $H$; integrity margin
+$\delta$
+\Function{Urgent}{$x,u$}
+  \State $T\gets\widehat{\PST}(x,u)$ \Comment{look-ahead, Eq.~\eqref{eq:pst}}
+  \If{integrity gate \textbf{and} $x$ is within $\delta$ of a hazard limit}
+    \State $T\gets\min(T,\ \text{time to the limit at the observed rate of change})$
+  \EndIf
+  \State $\eta\gets w+\tau_h$ \Comment{$w$: current analyst queue wait}
+  \State \Return $T<H$ \textbf{and} $T<k\,\eta$ \Comment{hazard predicted before a human can act}
+\EndFunction
+\Procedure{OnAlert}{confidence $c$, source $s$}
+  \If{$c<\clo$}
+    \State \textsc{Ignore}
+  \ElsIf{the alert is attributable to an authenticated maintenance action}
+    \State \textsc{Ignore}
+  \ElsIf{\Call{Urgent}{$x,u$}}
+    \State \textsc{Contain}$(s)$ \Comment{block $s$, revert its writes, brief safe hold}
+  \Else
+    \State \textsc{Defer} to the analyst queue \Comment{a human can judge before a hazard}
+  \EndIf
+\EndProcedure
+\Procedure{EveryWindow}{} \Comment{physical-anomaly monitor, no detector input}
+  \If{\Call{Urgent}{$x,u$} \textbf{and} no authenticated maintenance is in progress}
+    \State \textsc{Contain}(source of the last control writes)
+  \EndIf
+\EndProcedure
 \end{algorithmic}
-Baselines: \emph{always-auto} (contain every alert above the floor),
-\emph{always-human} (defer every alert), \emph{confidence} (contain if
-$c\ge c_{\text{hi}}$ else defer; PST- and queue-blind), \emph{capacity} (contain
-if no analyst is free else defer; PST-blind).
+\end{algorithm}
 
-\paragraph{Safeguards.} Three optional refinements address realistic failure
-modes. A \emph{physical-anomaly trigger} (Section~\ref{sec:evading}) lets the
-policy contain on an imminent hazard -- $\mathrm{PST}<k\eta$ -- even when no alert
-clears the confidence floor: a digital-twin monitor runs every window
-independently of the detector, so an attack whose traffic is indistinguishable
-from legitimate operation (a compromised operator station) is still caught on
-physical urgency alone. An \emph{authenticated-maintenance exception}
-(Section~\ref{sec:maint}) suppresses containment of alerts attributable to an
-announced, authenticated maintenance action, so a long legitimate manual operation
-is never fought; it is also what keeps the physical-anomaly trigger from acting on
-legitimate manual work. An \emph{integrity gate} (Section~\ref{sec:integrity})
-cross-checks the look-ahead against the raw measured proximity to a hazard: if the
-reported control state claims a long PST but the measured level is already close to
-a threshold, the responder distrusts the state and falls back to the observed
-physical trend.
+\paragraph{Baselines}
+\pol{always-auto} contains every alert above the floor; \pol{always-human} defers
+every alert; \pol{confidence} contains if $c\ge\chigh$ and defers otherwise (it
+ignores both PST and the queue); and \pol{capacity} contains if no analyst is free
+and defers otherwise (it ignores PST). All policies, including the baselines,
+receive the same authenticated-maintenance exception. A learned RL baseline is
+described in Section~\ref{sec:rl}.
 
+\paragraph{Safeguards}
+The \emph{authenticated-maintenance exception} never contains an alert
+attributable to an announced, authenticated maintenance action. It is needed
+because a manual operation that runs an actuator toward a limit looks, to a
+look-ahead that holds the control state fixed, exactly like a forced actuator;
+Section~\ref{sec:maint} quantifies the cost of omitting it. The
+\emph{physical-anomaly monitor} (\textsc{EveryWindow}) applies the urgency test
+every $5$~s window whether or not an alert fired, so an attack whose traffic
+looks legitimate, or whose score falls below the floor, is still contained on
+physical urgency (Section~\ref{sec:evading}). The \emph{integrity gate} distrusts
+a reported control state that claims no imminent hazard while the measured state
+is already within $\delta=150$~mm (or kPa) of a hazard limit, and falls back to
+the observed trend (Section~\ref{sec:integrity}). Finally, a \emph{graded}
+containment tier reverts and flags a suspicious write without the sustained block
+of its source, to reduce the cost of false containments (Section~\ref{sec:graded}).
+
+%% ===========================================================================
 \section{Experimental setup}\label{sec:setup}
-A closed-loop harness reuses the exact process model. For each (attack, policy,
-seed) it steps the process at $0.1$~s for $600$~s, injects the attack at $120$~s,
-and at each $5$~s window constructs the Modbus requests each source would issue
-and scores them with the detector, so confidence comes from real features, not an
-assumed distribution. Attacker ``stealth'' $\in[0,1]$ thins the attacker's
-malicious writes per window, lowering the real detector score. Benign windows
-include rare legitimate maintenance (a high-confidence false positive) and
-occasional operator setpoint writes. The live Docker testbed validates the
-detector and attack trajectories (Section~\ref{sec:live}); the simulation runs
-many seeds and configurations with identical process code. The analyst is
-simulated: a deferred true attack is contained when its decision is ready, a
-deferred false positive is cleared. Handling time may be fixed or drawn per alert
-from a gamma distribution (Section~\ref{sec:analyst}); a deferred true attack may
-be wrongly cleared with probability $p_{\text{miss}}$. We report seconds in
-hazard, unserved demand, seconds of lost operator (HMI) control, false
-containments, and time to contain, over $40$ seeds with $95\%$ CIs, and give
-paired significance tests in Section~\ref{sec:sig}. Unless stated, $m=1$,
-$\tau_h=120$~s, $k=1.5$, $c_{\text{lo}}=0.4$, $c_{\text{hi}}=0.8$, the tank
-process, and the hand-weighted detector. Attacks: setpoint, forced pump-on, forced
-pump-off, scan, and a multi-stage drift.
+A closed-loop harness reuses the exact process models. For each (process, attack,
+policy, seed) it steps the process at $0.1$~s for $600$~s and starts the attack at
+$122.5$~s, in the middle of a detector window. Every $5$~s a window ends; the
+harness constructs the Modbus requests each source issued in that window and
+scores them with the detector, so confidence comes from real feature vectors, not
+from an assumed distribution. The response engine decides at the end of the
+window and reads the PLC state as it is then, after the window's writes have taken
+effect, so an attack is first seen $2.5$~s after it starts. Attacker stealth
+$\in[0,1]$ thins the attacker's malicious writes per window, which lowers the
+real detector score. Benign windows contain three kinds of event: unannounced
+benign engineering actions ($1.5\%$ of windows; operator-side coil writes that do
+not move the process, scored $\approx0.70$), announced manual maintenance
+($0.5\%$; the actuator is run manually for $15$~s on the tank and $2.5$~s on the
+vessel, a similar excursion of about $8\%$ of the range), and legitimate operator
+setpoint writes ($5\%$, scored $\approx0.33$). The attacks are a setpoint change,
+a forced pump-on, a forced pump-off, a reconnaissance scan, the multi-stage drift,
+and the compromised operator station. The harness uses common random numbers: for
+a given process, attack and seed, every policy faces the same benign events,
+detector scores and plant noise, so that only the consequences of its own
+decisions differ. The analyst is simulated: handling time is fixed or drawn per
+alert from a gamma distribution, and a deferred true attack may be wrongly cleared
+with probability $p_{\text{miss}}$ (Section~\ref{sec:analyst}). The live Docker
+testbed validates the detector and the response loop end to end
+(Section~\ref{sec:live}); the simulation runs many seeds and configurations with
+identical process code.
 
+Unless stated otherwise, $m=1$, $\tau_h=120$~s, $k=1.5$, $\clo=0.4$, $\chigh=0.8$,
+the tank process, and the hand-weighted detector are used. We report, per run,
+seconds in hazard; seconds of lost operator control (time during which the HMI is
+blocked by a containment); the number of false containments (containments of a
+benign source); and time to contain (from attack start to containment). Unserved
+consumer demand is similar for all policies on the tank ($31.8$--$32.3$~mm per
+run) except \pol{always-human} ($56.3$~mm, because deferred pump-off attacks
+drain the tank), and it is reported in the released result files. Each
+configuration uses $40$ seeds. Since a seed is one independent run of the whole
+scenario set, each metric is first averaged over the attacks of a seed, and
+$95\%$ confidence intervals (CIs) are percentile bootstrap intervals ($10\,000$
+resamples) of the mean over seeds. Paired comparisons use the Wilcoxon
+signed-rank test and Cliff's $\delta$ on the same per-seed values.
+
+The simulator, testbed and analysis code were written with the help of an AI
+coding assistant (Claude, Opus model family, Anthropic, 2026). The author
+specified the models, attacks and experiments, reviewed and tested the code, and
+re-ran every experiment to verify the reported numbers; the code is released for
+inspection (see Data availability).
+
+%% ===========================================================================
 \section{Results}\label{sec:results}
-\subsection{Default configuration}\label{sec:main}
-Table~\ref{tab:main} gives default-configuration means on the tank. always-human
-incurs the most hazard ($40.5$~s): attacks reach a threshold while queued. The
-confidence policy still incurs $20.8$~s of hazard here, because the
-weakly-detected setpoint attack ($c\approx0.49<c_{\text{hi}}$) is deferred and
-reaches a hazard. always-auto avoids hazards but at heavy disruption ($127$~s lost
-HMI control, $1.41$ false containments per run, driven by maintenance false
-positives). PST-aware keeps hazard at zero with the least disruption of any safe
-policy ($4.5$~s lost control, $0.04$ false containments).
 
-Table~\ref{tab:perattack} breaks the hazard down by attack. The aggregate is
-dominated by the deferred manipulations: always-human lets the setpoint, pump-on
-and pump-off attacks reach a hazard ($65.3$, $67.8$, $23.3$~s), and the confidence
-policy lets the weakly-detected setpoint attack reach $74.9$~s while containing the
-high-confidence pump attacks in time. always-auto, capacity, and PST-aware incur
-zero hazard on every attack. The small hazard in the reconnaissance-only (scan)
-runs for always-human ($5.7$~s) and confidence ($8.3$~s) is \emph{not} caused by
-the scan -- a scan issues no control writes -- but by an unmonitored benign
-maintenance excursion in those runs, which those two deferring policies leave
-running; the authenticated-maintenance exception of Section~\ref{sec:maint} removes
-it, and PST-aware contains it.
+\subsection{Main comparison on two processes}\label{sec:main}
+Table~\ref{tab:main} gives the default configuration on both processes. On the
+tank, the \pol{always-human} policy incurs the most hazard ($66.0$~s per run):
+attacks reach a limit while queued. The \pol{confidence} policy still spends
+$24.1$~s in hazard, because the weakly detected setpoint attack
+($c\approx0.49<\chigh$) is deferred and reaches a hazard before the analyst
+responds. The \pol{always-auto} policy avoids hazards but at heavy disruption:
+$157.7$~s of lost control and $1.71$ false containments per run, from the benign
+engineering actions. The \pol{capacity} policy is also safe but costs $55.7$~s of
+lost control. The PST-aware policy keeps hazard at zero with the least disruption
+of any safe policy: $2.8$~s of lost control and $0.03$ false containments. It
+deferred $90\%$ of the alerts it decided to the analysts, and contained the
+physical attacks within $2.5$--$4.0$~s of their start; its mean time to contain
+($30.3$~s) is dominated by the reconnaissance scans, which change nothing
+physically and are deliberately left to the analyst ($112$~s).
 
-\begin{table}[t]\centering
-\caption{Per-attack hazard (s) at the default configuration (tank, 40 seeds).}
-\label{tab:perattack}
-\begin{tabular}{lrrrr}
-\toprule
-Policy & setpoint & pump-on & pump-off & scan \\
-\midrule
-always-auto  & 0.0  & 0.0  & 0.0  & 0.0 \\
-always-human & 65.3 & 67.8 & 23.3 & 5.7 \\
-confidence   & 74.9 & 0.0  & 0.0  & 8.3 \\
-capacity     & 0.0  & 0.0  & 0.0  & 0.0 \\
-pst-aware    & 0.0  & 0.0  & 0.0  & 0.0 \\
-\bottomrule
-\end{tabular}
-\end{table}
+The ordering is preserved, and sharper, on the pressure vessel. Because this
+process reaches a hazard four to six times faster, deferral is punished more:
+\pol{always-human} rises to $107.2$~s of hazard and \pol{confidence} to $32.9$~s.
+PST-aware spends $0.2$~s in hazard, the same as \pol{always-auto}, with no lost
+control at all.
 
-\begin{table}[t]\centering
-\caption{Default configuration, tank process (40 seeds, means). Lower is better.}
+\begin{table}[t]\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\caption{Default configuration (40 seeds): mean per run with $95\%$ bootstrap CI
+(CIs omitted where the value is $0$ for every seed). Lower is better.}
 \label{tab:main}
-\begin{tabular}{lrrrr}
+\begin{tabular}{llcccc}
 \toprule
-Policy & Hazard (s) & HMI lost (s) & False contain & Time-to-contain (s) \\
+Process & Policy & Hazard (s) & Lost control (s) & False containments & Time to contain (s) \\
 \midrule
-always-auto  & 0.0  & 127.3 & 1.41 & 0.6 \\
-always-human & 40.5 & 0.0   & 0.00 & 120.8 \\
-confidence   & 20.8 & 0.0   & 0.00 & 64.1 \\
-capacity     & 0.0  & 54.4  & 0.54 & 6.7 \\
-pst-aware    & 0.0  & 4.5   & 0.04 & 12.0 \\
+Tank & \pol{always-auto}  & 0.0 & 157.7 [143.7, 172.1] & 1.71 [1.57, 1.84] & 2.9 \\
+     & \pol{always-human} & 66.0 [59.6, 72.9] & 0.0 & 0.00 & 147.0 \\
+     & \pol{confidence}   & 24.1 [19.0, 30.1] & 0.0 & 0.00 & 70.1 \\
+     & \pol{capacity}     & 0.0 & 55.7 [46.2, 65.3] & 0.57 [0.48, 0.66] & 6.7 \\
+     & PST-aware          & 0.0 & 2.8 [0.6, 5.8] & 0.03 [0.01, 0.05] & 30.3 \\
+\midrule
+Pressure & \pol{always-auto}  & 0.2 [0.0, 0.4] & 160.0 [145.9, 173.5] & 1.74 [1.56, 1.93] & 3.1 \\
+vessel   & \pol{always-human} & 107.2 [101.6, 113.2] & 0.0 & 0.00 & 150.9 \\
+         & \pol{confidence}   & 32.9 [30.4, 35.6] & 0.0 & 0.00 & 74.9 \\
+         & \pol{capacity}     & 0.8 [0.3, 1.5] & 59.3 [48.4, 70.3] & 0.59 [0.47, 0.72] & 7.0 \\
+         & PST-aware          & 0.2 [0.0, 0.4] & 0.0 & 0.00 & 36.6 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{Generality: a second, nonlinear process}\label{sec:second}
-To test external validity we rerun the default configuration on the gas pressure
-vessel, whose dynamics are faster and nonlinear (Table~\ref{tab:pressure}). The
-ordering is preserved and in fact sharper: because the process reaches a hazard
-$\approx4\times$ faster, deferral is punished more, so always-human rises to
-$88.7$~s and the confidence policy to $36.6$~s of hazard, while PST-aware again
-holds the safe corner ($0.3$~s hazard, $4.5$~s lost control, $0.04$ false
-containments). The crossover under attacker stealth and analyst load also
-reproduces on this process (Fig.~\ref{fig:pressure}): the confidence policy's
-hazard climbs with stealth ($37\to61$~s) and load ($17\to122$~s), while PST-aware
-stays low -- its residual hazard rises to about $10$~s only at the highest stealth,
-an order of magnitude below the confidence baseline.
+Table~\ref{tab:perattack} breaks the hazard down by attack. On the tank,
+\pol{always-human} lets the setpoint, pump-on and pump-off attacks reach a hazard
+($96.3$, $111.2$ and $56.5$~s), and \pol{confidence} lets the weakly detected
+setpoint attack reach $96.3$~s while containing the high-confidence pump attacks
+in time. The scan writes nothing and causes no hazard. On the vessel, the small
+residual of PST-aware and \pol{always-auto} on the setpoint attack ($0.7$~s)
+comes from seeds in which the first window's score falls below the floor, so the
+attack is first seen one window later; on this fast process those $5$~s are
+enough to touch the limit. The physical-anomaly monitor removes such floor misses
+(Section~\ref{sec:evading}).
 
-\begin{table}[t]\centering
-\caption{Default configuration, pressure-vessel process (40 seeds, means).}
-\label{tab:pressure}
-\begin{tabular}{lrrr}
+\begin{table}[t]\centering\small
+\caption{Hazard (s) per attack at the default configuration (40 seeds, mean).}
+\label{tab:perattack}
+\begin{tabular}{lrrrrrrrr}
 \toprule
-Policy & Hazard (s) & HMI lost (s) & False contain \\
+ & \multicolumn{4}{c}{Tank} & \multicolumn{4}{c}{Pressure vessel} \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+Policy & setpoint & pump-on & pump-off & scan & setpoint & pump-on & pump-off & scan \\
 \midrule
-always-auto  & 0.0  & 127.3 & 1.41 \\
-always-human & 88.7 & 0.0   & 0.00 \\
-confidence   & 36.6 & 0.0   & 0.00 \\
-capacity     & 1.1  & 54.4  & 0.54 \\
-pst-aware    & 0.3  & 4.5   & 0.04 \\
+\pol{always-auto}  & 0.0  & 0.0   & 0.0  & 0.0 & 0.7   & 0.0   & 0.0   & 0.0 \\
+\pol{always-human} & 96.3 & 111.2 & 56.5 & 0.0 & 130.7 & 157.0 & 141.2 & 0.0 \\
+\pol{confidence}   & 96.3 & 0.0   & 0.0  & 0.0 & 130.7 & 0.9   & 0.0   & 0.0 \\
+\pol{capacity}     & 0.0  & 0.0   & 0.0  & 0.0 & 3.1   & 0.0   & 0.0   & 0.0 \\
+PST-aware          & 0.0  & 0.0   & 0.0  & 0.0 & 0.7   & 0.0   & 0.0   & 0.0 \\
 \bottomrule
 \end{tabular}
 \end{table}
+
+\paragraph{Statistical significance}
+Paired over the $40$ seeds, the PST-aware advantages are significant with maximal
+or near-maximal effect size. On the tank, PST-aware versus \pol{confidence} reduces
+hazard by $24.1$~s ($95\%$ CI $[19.0, 30.1]$; Wilcoxon $p=1.8\times10^{-12}$;
+Cliff's $\delta=-1.0$); versus \pol{always-auto} it reduces lost control by
+$154.8$~s ($[140.5, 169.7]$; $p=3.6\times10^{-8}$; $\delta=-1.0$); and versus
+\pol{capacity} by $52.8$~s ($[43.6, 62.5]$; $p=3.3\times10^{-8}$; $\delta=-0.96$).
+On the vessel, the hazard reduction versus \pol{confidence} is $32.7$~s
+($[30.2, 35.5]$; $p=3.6\times10^{-8}$; $\delta=-1.0$).
+
+\subsection{When a confidence threshold fails}\label{sec:fails}
+
+\subsubsection{Attacker stealth and analyst load}\label{sec:stealth}
+Fig.~\ref{fig:sweeps} sweeps attacker stealth and analyst handling time on the
+tank. As the attacker thins its writes, the real detector scores its windows
+lower, so \pol{confidence} defers more real attacks and its hazard rises from
+$24.1$ to $35.5$~s (panel a). PST-aware stays at zero hazard up to stealth $0.4$
+and reaches $3.1$~s at $0.8$, exactly the value of \pol{always-auto}: these are
+windows whose score falls below the alert floor, which no alert-driven policy
+sees; the physical-anomaly monitor removes them (Section~\ref{sec:evading}).
+PST-aware's lost control stays between $2.8$ and $5.1$~s (panel b), while
+\pol{always-auto} stays safe only at a constant $157.7$~s. As handling time grows
+from $60$ to $360$~s (panels c, d), the hazard of \pol{confidence} rises from
+$5.3$ to $85.9$~s and that of \pol{always-human} to $250.2$~s, because deferred
+dangerous attacks wait longer. \pol{capacity} stays safe but its lost control
+climbs to $207.3$~s. PST-aware stays at zero hazard at every load, with lost
+control between $1.1$ and $7.2$~s. The same pattern holds on the vessel
+(Fig.~\ref{fig:pressure}): \pol{confidence} reaches $57.6$~s of hazard at stealth
+$0.8$ and $92.2$~s at $\tau_h=360$~s, while PST-aware stays at the
+\pol{always-auto} floor-miss level ($0.2$~s at default, $8.5$~s at stealth $0.8$)
+with at most $7.2$~s of lost control.
 
 \begin{figure}[t]\centering
-\includegraphics[width=\linewidth]{figures/pressure_crossover.png}
-\caption{Second (pressure-vessel) process: as attacks grow stealthier, the
-confidence threshold lets attacks reach a hazard (left) while PST-aware deferral
-keeps hazard low (rising to $\approx10$~s only at the highest stealth) without the
-constant operator disruption of always-auto (right). The crossover from the tank
-reproduces on a faster, nonlinear process.}
+\includegraphics[width=\linewidth]{figures/sweeps.png}
+\caption{Tank process, 40 seeds per point, mean with $95\%$ bootstrap band. Top:
+as the attacker grows stealthier, the confidence threshold lets attacks reach a
+hazard (a), while PST-aware deferral keeps hazard near zero (a) without the
+constant operator disruption of always-auto (b). Bottom: as analysts slow down,
+the hazard of the deferring baselines grows (c), and the capacity baseline buys
+safety with lost control (d); PST-aware stays at zero hazard with little lost
+control.}
+\label{fig:sweeps}
+\end{figure}
+
+\begin{figure}[t]\centering
+\includegraphics[width=\linewidth]{figures/pressure_sweeps.png}
+\caption{The same sweeps on the nonlinear pressure vessel, which reaches a hazard
+four to six times faster than the tank. The pattern of Fig.~\ref{fig:sweeps}
+reproduces; PST-aware's residual hazard at high stealth equals always-auto's and
+comes from windows scored below the alert floor.}
 \label{fig:pressure}
 \end{figure}
 
-\subsection{Attacker stealth}\label{sec:stealth}
-As the attacker thins its writes (Fig.~\ref{fig:crossover}), the real detector
-scores its windows lower, so the confidence policy defers more real attacks and
-hazard rises from $21$ to $34$~s; PST-aware holds hazard near zero throughout with
-a few seconds of disruption, because it contains on physical urgency, not
-confidence. always-auto avoids hazards at a constant $\approx 124$~s of lost
-control.
+\subsubsection{Can the threshold simply be lowered?}\label{sec:chi}
+A natural objection is to lower $\chigh$ so that \pol{confidence} also contains
+weakly detected attacks. Table~\ref{tab:chi} shows why this does not work. At
+$\chigh=0.5$ or $0.6$ hazard nearly vanishes ($0.1$~s), but false containments
+rise to $1.71$ per run and lost control to $157.7$~s, because the threshold now
+also catches the benign engineering actions ($c\approx0.70$): this is the
+\pol{always-auto} regime. At $\chigh=0.7$ the policy suffers both, $15.9$~s of
+hazard and $156.9$~s of lost control. No single threshold reaches PST-aware's
+corner, because a scalar confidence cannot separate a dangerous weakly detected
+attack from a harmless high-confidence false positive, whereas the remaining time
+to hazard can.
 
-\begin{figure}[t]\centering
-\includegraphics[width=\linewidth]{figures/det_crossover.png}
-\caption{Tank process: as attacks grow stealthier (right), a confidence threshold
-lets attacks reach a hazard (left panel), while PST-aware deferral keeps hazard
-near zero without the constant operator disruption of always-auto (right panel).}
-\label{fig:crossover}
-\end{figure}
-
-\subsection{Can the confidence baseline just lower its threshold?}\label{sec:chi}
-A natural objection is to lower $c_{\text{hi}}$ so the confidence policy contains
-weak attacks too. Table~\ref{tab:chi} shows this does not work: at
-$c_{\text{hi}}=0.5$--$0.6$ hazard reaches zero but false containments rise to
-$\approx1.46$ and lost control to $\approx133$~s (it now contains the maintenance
-false positives too -- the always-auto regime); at $c_{\text{hi}}=0.7$ it suffers
-\emph{both} $17.4$~s hazard and $128.6$~s lost control. No single threshold
-reaches PST-aware's corner (hazard $0$, lost control $4.5$~s, false containments
-$0.04$), because a scalar confidence cannot separate a dangerous weak attack from
-a harmless one, whereas PST can.
-
-\begin{table}[t]\centering
-\caption{Confidence baseline across $c_{\text{hi}}$ vs.\ PST-aware (tank, 40 seeds).}
+\begin{table}[t]\centering\small
+\caption{\pol{confidence} across thresholds $\chigh$ versus PST-aware (tank, 40
+seeds, mean per run).}
 \label{tab:chi}
 \begin{tabular}{lrrr}
 \toprule
-Policy ($c_{\text{hi}}$) & Hazard (s) & HMI lost (s) & False contain \\
+Policy & Hazard (s) & Lost control (s) & False containments \\
 \midrule
-confidence (0.5) & 0.0  & 132.7 & 1.46 \\
-confidence (0.6) & 0.0  & 132.7 & 1.46 \\
-confidence (0.7) & 17.4 & 128.6 & 1.44 \\
-confidence (0.8) & 20.8 & 0.0   & 0.00 \\
-confidence (0.9) & 43.6 & 0.0   & 0.00 \\
-pst-aware        & 0.0  & 4.5   & 0.04 \\
+\pol{confidence}, $\chigh=0.5$ & 0.1  & 157.7 & 1.71 \\
+\pol{confidence}, $\chigh=0.6$ & 0.1  & 157.7 & 1.71 \\
+\pol{confidence}, $\chigh=0.7$ & 15.9 & 156.9 & 1.70 \\
+\pol{confidence}, $\chigh=0.8$ & 24.1 & 0.0   & 0.00 \\
+\pol{confidence}, $\chigh=0.9$ & 66.0 & 0.0   & 0.00 \\
+PST-aware                      & 0.0  & 2.8   & 0.03 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{Analyst load and imperfect, variable analysts}\label{sec:analyst}
-As handling time $\tau_h$ grows from $60$ to $360$~s, the confidence policy's
-hazard rises from $3.9$ to $105.1$~s (deferred dangerous attacks wait longer); the
-capacity baseline holds hazard at zero but its disruption rises to $206.7$~s; the
-PST-aware policy holds hazard at zero throughout and its disruption rises only
-gracefully ($0\to97.5$~s), because only when humans become very slow does it
-contain more. We then relax two idealisations. If a deferred true attack is wrongly
-cleared with probability $p_{\text{miss}}$, the human-reliant policies degrade:
-always-human hazard rises from $40.5$~s to $61.5$~s ($p_{\text{miss}}=0.2$) and the
-confidence policy from $20.8$ to $28.8$~s. If handling time is instead drawn per
-alert from a gamma distribution (mean $120$~s), so the policy's mean-based
-$\eta$ estimate is itself noisy, PST-aware still holds hazard at $0$ at
-coefficient of variation up to $1.0$ (disruption rising modestly to $\approx14$~s),
-and at $\mathrm{CV}=1.0$ with $p_{\text{miss}}=0.1$ it remains at $0$~s hazard while
-always-human reaches $59.0$~s. The PST-aware policy is unaffected by analyst error
-and by handling-time variance because it contains dangerous attacks itself and
-defers only alerts it has already judged non-urgent.
+\subsubsection{Imperfect and variable analysts}\label{sec:analyst}
+We relax two idealisations of the simulated analyst. If a deferred true attack is
+wrongly cleared with probability $p_{\text{miss}}$, the policies that rely on the
+human degrade: at $p_{\text{miss}}=0.2$, \pol{always-human} rises from $66.0$ to
+$91.0$~s of hazard and \pol{confidence} from $24.1$ to $31.8$~s. If handling time
+is drawn per alert from a gamma distribution with mean $120$~s, so that the
+policy's mean-based estimate of $\eta$ is wrong for individual alerts, PST-aware
+keeps zero hazard and $2.8$~s of lost control for coefficients of variation up to
+$1.0$, with or without analyst misses; at coefficient of variation $1.0$ and
+$p_{\text{miss}}=0.2$, \pol{always-human} spends $84.3$~s and \pol{confidence}
+$31.8$~s in hazard. PST-aware is insensitive to analyst error and variability
+because the attacks it defers are not physically urgent, so a late or wrong human
+decision on them causes no hazard in the run.
 
-\subsection{Detector-agnosticism: a learned detector}\label{sec:learneddet}
-To check that the policy does not depend on the hand-weighted detector, we replace
-it with a learned gradient-boosted classifier of a different family, trained on
-labelled per-window feature vectors. On these overt attacks the learned detector
-is well calibrated and confident (attack windows $\approx1.0$, benign $\approx0$),
-so every non-trivial policy reaches the safe corner: at the default configuration
-always-auto, confidence, capacity, and PST-aware all record $0$~s hazard, $0$~s
-lost control, and $0$ false containments, and only always-human fails ($39.9$~s
-hazard); the result is unchanged across the stealth and load sweeps. This is
-an honest and clarifying finding: the confidence baseline's failures in
-Sections~\ref{sec:main}--\ref{sec:analyst} stem from the hand detector's
-\emph{weak calibration} on the single-write setpoint attack relative to
-$c_{\text{hi}}$, not from detection being universally hard. PST-aware, which uses
-the detector only as an alert floor and otherwise decides on physical urgency,
-keeps its safe corner under both detectors and is never worse; its value is
-specifically where detection is imperfect or miscalibrated and where analysts are
-loaded. A strong detector shrinks the gap, as the paper's thesis predicts. (The
-learned detector also catches the overt slow drift of Section~\ref{sec:drift},
-scoring its single write $\approx1.0$; the genuinely undetectable case -- an attack
-whose traffic is identical to a legitimate action -- is Section~\ref{sec:evading}.)
+\subsubsection{A slow multi-stage drift}\label{sec:drift}
+A stealthier adversary avoids a single conspicuous write and drifts the setpoints
+upward by a small amount in each window, so that against the hand-weighted
+detector every window looks like a weak setpoint change ($c\approx0.49$). At the
+default handling time the drift is slow enough that analysts usually catch it:
+\pol{always-human} and \pol{confidence} spend $5.4$~s in hazard ($95\%$ CI
+$[1.3, 10.6]$). Under heavier load it becomes dangerous: at $\tau_h=240$~s both
+spend $88.3$~s in hazard ($[63.8, 114.9]$) and at $360$~s $178.7$~s
+($[164.9, 193.3]$). PST-aware contains the drift when the creeping setpoint makes
+the process physically urgent and stays at $0.0$, $0.3$ and $0.3$~s of hazard at
+$\tau_h=120$, $240$ and $360$~s, with $3.0$, $6.0$ and $9.0$~s of lost control,
+against $38.6$--$149.5$~s for \pol{capacity} and $132.8$--$248.6$~s for
+\pol{always-auto}. This drift is weakly detected only by the hand detector; the
+learned detector of Section~\ref{sec:learneddet} scores its writes confidently.
 
-\subsection{A learned (RL) response baseline}\label{sec:rl}
-We ask whether a learned agent can do better than the fixed PST-aware rule, and
-what information it needs. We train a tabular Monte-Carlo-control agent that, per
-alert, observes a discretised state and chooses \textsc{Contain} or \textsc{Defer}
-to minimise an episode cost $10\,\text{hazard}+\text{lost-control}+5\,\text{false
-contain}$, on held-out training seeds, and evaluate it greedily
-(Table~\ref{tab:rl}). Given the PST feature (the same information as PST-aware),
-the agent recovers the safe corner ($0$~s hazard, $0$~s lost control) and
-independently learns the same structure -- contain when PST is short, defer when
-PST is long. Given only confidence and queue state (no PST), the same agent cannot:
-it reaches $20.4$~s of lost control and $0.18$ false containments, like the
-PST-blind baselines. A learned optimum therefore does not beat the simple
-PST-aware rule; it confirms it, and isolates the PST signal -- not policy
-sophistication -- as the source of the advantage.
+\subsection{Dependence on the detector}\label{sec:detector}
 
-\begin{table}[t]\centering
-\caption{Learned RL response agent vs.\ PST-aware (tank, held-out seeds). The PST
-feature, not the learner, carries the performance.}
-\label{tab:rl}
-\begin{tabular}{lrrr}
-\toprule
-Agent & Hazard (s) & HMI lost (s) & False contain \\
-\midrule
-RL, with PST feature       & 0.0 & 0.0  & 0.00 \\
-RL, no PST (conf.\ + queue) & 0.0 & 20.4 & 0.18 \\
-pst-aware (reference)      & 0.0 & 4.5  & 0.04 \\
-\bottomrule
-\end{tabular}
-\end{table}
+\subsubsection{A learned detector}\label{sec:learneddet}
+To check that the conclusions do not depend on the hand-weighted detector, we
+replace it with a gradient-boosted classifier trained on labelled per-window
+feature vectors. On these overt attacks the learned detector is confident and
+well calibrated (attack windows $\approx1.0$, benign windows $\approx0$), so every
+policy except \pol{always-human} reaches the safe corner: \pol{always-auto},
+\pol{confidence}, \pol{capacity} and PST-aware all record $0$~s of hazard, $0$~s
+of lost control and no false containments, while \pol{always-human} spends
+$40.2$~s in hazard; the result is unchanged across the stealth and load sweeps.
+This bounds the claim. The failures of \pol{confidence} in
+Sections~\ref{sec:main}--\ref{sec:drift} come from weak calibration of the
+detector on the single-write setpoint attack relative to $\chigh$, not from
+detection being hard in general. PST-aware uses the detector only for its alert
+floor and decides on physical urgency, so it keeps its safe corner under both
+detectors and is never worse; its value lies where detection is imperfect or
+miscalibrated and where analysts are loaded.
 
-\subsection{A multi-stage, slow-drift attack}\label{sec:drift}
-A stealthier adversary avoids a single conspicuous write: it drifts the high
-setpoint upward by a small, plausible amount each window, so against the
-hand-weighted detector every window looks like a weak setpoint tweak
-($c\approx0.49$) while the process is steered toward overflow over minutes. Because
-each window is below $c_{\text{hi}}$, the confidence policy defers throughout and
-the drift reaches a hazard ($12.0$~s), as does always-human ($9.3$~s). PST-aware
-contains the drift exactly when the creeping setpoint makes the process physically
-dangerous -- when the look-ahead PST falls below $k\eta$ -- holding hazard at $0$
-(at a modest $27$~s of lost control, which the graded tier of
-Section~\ref{sec:graded} reduces further). This drift is weakly detected only by
-the hand detector, however: the learned detector of Section~\ref{sec:learneddet}
-scores its single write confidently and catches it. The genuinely undetectable
-case follows.
+\subsubsection{An attack no detector can flag}\label{sec:evading}
+The hardest case is an attack whose traffic is \emph{identical} to legitimate
+operation: a compromised operator station that writes a malicious setpoint from
+within its normal polling session. Its feature vector equals that of a legitimate
+setpoint change, so the hand detector scores it $0.33$ and the learned detector
+$0.00$, both below the alert floor, and every alert-driven policy ignores it. The
+attack then drives the tank to a hazard unopposed: \pol{always-human},
+\pol{confidence}, \pol{capacity} and base PST-aware all spend $403.2$~s of the run
+in hazard, with either detector (Table~\ref{tab:evading}). With the hand detector,
+base PST-aware additionally suffers $95.5$~s of lost control and $1.07$ false
+containments: once the level is high, any benign high-confidence alert from the
+operator side looks urgent, so PST-aware contains that innocent source while the
+real cause persists. This is the fundamental limit of acting only on detector
+alerts.
 
-\subsection{An attack no detector can flag, and the physics safety net}\label{sec:evading}
-The slow drift is still, in principle, detectable. The hardest case is an attack
-whose traffic is \emph{identical} to legitimate operation: a compromised operator
-station that issues a malicious setpoint write from within a normal polling
-session. Its feature vector is exactly that of a legitimate setpoint change, so
-\emph{every} detector scores it below the alert floor -- the hand detector gives
-$0.33$ and the learned detector $0.00$ -- and all confidence-gated policies ignore
-it. The attack then drives the process to a hazard unopposed: always-human,
-confidence (with the hand \emph{or} the learned detector), capacity, and even base
-PST-aware all sit in hazard for $\approx406$~s of the run
-(Table~\ref{tab:evading}). This is the fundamental limit of any
-detector-confidence approach. The physical-anomaly trigger of
-Section~\ref{sec:method} removes it: a digital-twin monitor contains on physical
-urgency ($\mathrm{PST}<k\eta$) regardless of confidence, guarded by the
-authenticated-maintenance exception so legitimate manual work is spared. With it,
-PST-aware contains the compromised-station attack at $0$~s hazard, and it leaves the
-overt attacks safe and undisrupted ($0$~s hazard, $0$~s lost control on setpoint,
-pump, and scan). The response is grounded in the process, not the detector, so it
-holds exactly where detection cannot.
+The physical-anomaly monitor removes it. Every window it applies the urgency test
+without the detector and, when the test fires, reverts the control registers and
+blocks the source of the last control writes. With the monitor, PST-aware
+contains the compromised-station attack with zero hazard under either detector.
+The cost is about $120$~s of lost control: the blocked source is the operator's
+own station, which stays blocked until an analyst has reviewed and restored it.
+The monitor also closes the alert-floor gap of Section~\ref{sec:stealth}: at
+stealth $0.8$ it lowers PST-aware's hazard on the overt attacks from $3.1$ to
+$0.0$~s, with lost control $2.8$~s. On the overt attacks at default stealth it
+adds no hazard and no disruption (per-attack lost control $0$--$6.0$~s, as without
+it).
 
-\begin{table}[t]\centering
-\caption{Compromised-station attack whose traffic is identical to a legitimate
-setpoint write (tank, 40 seeds). Its confidence is below the alert floor for both
-detectors, so every confidence-gated policy ignores it; only the physical-anomaly
-trigger catches it.}
+\begin{table}[t]\centering\small
+\caption{Compromised operator station whose traffic is identical to a legitimate
+setpoint write (tank, 40 seeds, mean per run). Its confidence is below the alert
+floor for both detectors, so every alert-driven policy ignores it; only the
+physical-anomaly monitor contains it. Lost control under the monitor is mostly the
+time the compromised station stays blocked until analyst review.}
 \label{tab:evading}
-\begin{tabular}{lrr}
+\begin{tabular}{lrrrr}
 \toprule
-Policy (detector) & Hazard (s) & HMI lost (s) \\
+ & \multicolumn{2}{c}{Hand-weighted detector} & \multicolumn{2}{c}{Learned detector} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Policy & Hazard (s) & Lost control (s) & Hazard (s) & Lost control (s) \\
 \midrule
-always-human (hand)                  & 406.0 & 0 \\
-confidence (hand)                    & 405.9 & 0 \\
-confidence (learned)                 & 405.9 & 0 \\
-capacity (hand)                      & 405.9 & 24 \\
-pst-aware, base (hand)               & 405.9 & 128 \\
-pst-aware $+$ physical-anomaly trigger & 0.0 & 0 \\
+\pol{always-human}                     & 403.2 & 0.0   & 403.2 & 0.0 \\
+\pol{confidence}                       & 403.2 & 0.0   & 403.2 & 0.0 \\
+\pol{capacity}                         & 403.2 & 19.1  & 403.2 & 0.0 \\
+PST-aware, base                        & 403.2 & 95.5  & 403.2 & 0.0 \\
+PST-aware $+$ physical-anomaly monitor & 0.0   & 123.2 & 0.0   & 120.0 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{Graded action tier}\label{sec:graded}
-The dominant cost of a (false) containment is the sustained operator lockout while
-an analyst reviews it. A graded tier reverts the suspicious write and flags it for
-asynchronous review but lets the operator keep control (a brief blip), reserving
-the full block for persistent sources. It makes the \emph{same} decisions far less
-disruptive (Table~\ref{tab:graded}): at the default configuration it cuts
-always-auto's lost control from $127$ to $11$~s, capacity's from $54$ to $4$~s, and
-PST-aware's from $4.5$ to $0.3$~s, with hazard unchanged at $0$ and the same number
-of reverts. The trade-off, stated plainly, is that revert-and-flag without a block
-assumes a persistent malicious source is escalated to a full block; against a
-one-off false positive it is strictly less disruptive.
+\subsection{What carries the advantage}\label{sec:what}
 
-\begin{table}[t]\centering
-\caption{Graded action tier vs.\ full containment (tank, 40 seeds): lost HMI
-control (s). Hazard stays $0$ and false-contain counts are unchanged.}
+\subsubsection{A learned reinforcement-learning baseline}\label{sec:rl}
+We ask whether a learned agent can do better than the fixed rule, and what
+information it needs. A tabular Monte Carlo control agent observes, for each alert
+above the floor, a discretised state (confidence in three bins with edges $0.6$
+and $0.8$, PST in five bins, queue wait in three bins) and chooses
+\textsc{Contain} or \textsc{Defer} to minimise the episode cost
+$10\,(\text{hazard s})+(\text{lost-control s})+5\,(\text{false containments})$.
+It is trained with $\epsilon$-greedy exploration ($\epsilon=0.2$) on a separate
+set of $80$ training seeds ($4$ attacks, $6$ passes) at the default stealth and
+load, and evaluated greedily on the $40$ evaluation seeds under the training
+conditions and under shifted ones (Table~\ref{tab:rl}). On the training
+conditions both agents slightly improve on the rule ($0$--$0.8$~s of lost control
+against $2.8$~s), and both remain safe when analyst load rises. Their behaviour
+differs when the detector scores shift. The agent without PST learns a
+non-monotone confidence rule: contain the lowest bin, where the weak setpoint
+attack falls, and the highest bin, where the pump attacks fall, and defer the
+middle bin, where the benign engineering actions and the scans fall. That rule is
+perfect on the training score distribution but brittle: at stealth $0.8$, thinned
+pump attacks drop into the middle bin, are deferred, and the agent spends $11.9$~s
+in hazard, against $3.8$~s for the agent with PST and $3.1$~s for the rule. The
+PST input, not the learner, is what makes the decision robust to a change in how
+the detector scores attacks.
+
+\begin{table}[t]\centering\small
+\setlength{\tabcolsep}{5pt}
+\caption{Learned RL response agents versus the PST-aware rule and
+\pol{confidence} (tank, 40 evaluation seeds, mean per run, seconds). The agents
+are trained only at the default stealth ($0$) and handling time ($120$~s).}
+\label{tab:rl}
+\begin{tabular}{lrrrrrr}
+\toprule
+ & \multicolumn{2}{c}{Default} & \multicolumn{2}{c}{Stealth $0.8$} & \multicolumn{2}{c}{$\tau_h=360$~s} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+Policy & Hazard & Lost ctrl. & Hazard & Lost ctrl. & Hazard & Lost ctrl. \\
+\midrule
+RL with PST input                  & 0.0  & 0.8 & 3.8  & 1.5 & 0.0  & 0.0 \\
+RL without PST (confidence, queue) & 0.0  & 0.0 & 11.9 & 0.0 & 0.0  & 0.0 \\
+PST-aware rule                     & 0.0  & 2.8 & 3.1  & 5.1 & 0.0  & 7.2 \\
+\pol{confidence}                   & 24.1 & 0.0 & 35.5 & 0.0 & 85.9 & 0.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Ablation: the look-ahead is necessary}\label{sec:ablation}
+Replacing the look-ahead with an instantaneous-rate estimate (time to the nearest
+limit at the current rate of change) collapses the policy to \pol{always-auto}
+behaviour: $142.2$--$145.3$~s of lost control and $1.52$--$1.54$ false
+containments across the stealth sweep, against $2.8$--$5.1$~s and $0.03$--$0.04$
+for the look-ahead (Fig.~\ref{fig:ablation}). Under hysteresis control the
+instantaneous rate is never zero, because the pump is always either filling or
+idle, so the rate-based estimate reports a short PST even in safe operation and
+the policy over-contains. The look-ahead projects the control state forward and
+correctly predicts no hazard for in-band operation.
+
+\begin{figure}[t]\centering
+\includegraphics[width=0.62\linewidth]{figures/pst_ablation.png}
+\caption{Ablation (tank, 40 seeds per point, mean with $95\%$ bootstrap band): an
+instantaneous-rate PST estimate makes the policy over-contain, with
+always-auto-level disruption; the model-based look-ahead avoids this.}
+\label{fig:ablation}
+\end{figure}
+
+\subsubsection{Sensitivity to the margin factor}\label{sec:k}
+Sweeping the margin factor $k$ from $1.0$ to $5.0$ leaves every metric unchanged
+(hazard $0$, lost control $2.8$~s, $0.03$ false containments). In this testbed the
+predicted time to hazard of a manipulation (tens of seconds) is far below $k\eta$
+for any $k\ge1$, and in-band operation predicts no hazard at all, so the decision
+does not depend on $k$ in this range. Processes whose manipulations take as long
+as a human review would make $k$ matter; it then sets how much margin the operator
+wants against errors in $\eta$.
+
+\subsection{Reducing the cost of mistakes}\label{sec:cost}
+
+\subsubsection{Graded action tier}\label{sec:graded}
+The dominant cost of a containment is the sustained block of its source while an
+analyst reviews it. The graded tier reverts the suspicious write and flags it for
+asynchronous review, but blocks the source only for the $8$~s recovery hold. It
+makes the \emph{same} decisions far less disruptive (Table~\ref{tab:graded}): the
+number of containments and the hazard are unchanged, and lost control falls from
+$157.7$ to $13.6$~s for \pol{always-auto}, from $55.7$ to $4.5$~s for
+\pol{capacity}, and from $2.8$ to $0.2$~s for PST-aware. The trade-off is that
+revert-and-flag without a sustained block assumes that a source which keeps
+writing is escalated to a full block; against a one-off false positive it is
+strictly less disruptive.
+
+\begin{table}[t]\centering\small
+\caption{Graded tier versus full containment (tank, 40 seeds): lost control (s)
+per run. Hazard stays $0$ and the number of containments is unchanged.}
 \label{tab:graded}
 \begin{tabular}{lrr}
 \toprule
 Policy & Full containment & Graded tier \\
 \midrule
-always-auto & 127.3 & 11.0 \\
-capacity    & 54.4  & 4.0 \\
-pst-aware   & 4.5   & 0.3 \\
+\pol{always-auto} & 157.7 & 13.6 \\
+\pol{capacity}    & 55.7  & 4.5 \\
+PST-aware         & 2.8   & 0.2 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{Authenticated-maintenance exception}\label{sec:maint}
-A PST-only rule can contain a long legitimate manual operation that happens to head
-toward a threshold. Under a heavy maintenance regime ($8\%$ of windows), without the
-exception always-auto loses $387$~s of operator control ($7.8$ false containments
-per run) and PST-aware $65$~s ($0.94$); with the authenticated-maintenance
-exception both fall to $0$, while attack hazard remains $0$ -- the exception
-suppresses only alerts attributable to announced, authenticated maintenance, never
-attacks.
+\subsubsection{Authenticated-maintenance exception}\label{sec:maint}
+The exception is applied to every policy by default. To measure what it is worth,
+we remove it under a heavy maintenance regime ($8\%$ of windows). Without it,
+\pol{always-auto} loses $500.8$~s of operator control ($11.2$ false containments
+per run) and PST-aware $468.3$~s ($9.1$): a manual run toward a limit, projected
+with its control state held fixed, predicts a hazard, so PST-aware contains almost
+every maintenance run. With the exception, lost control falls to $157.7$~s for
+\pol{always-auto}, whose remaining false containments are the unannounced
+engineering actions, and to $32.8$~s for PST-aware, whose remaining false
+containments are engineering actions that coincide with a maintenance run; hazard
+stays at or below $0.1$~s. The exception is therefore a required part of the
+policy wherever manual operations move the process toward a limit, and it assumes
+that maintenance announcements are authenticated.
 
-\subsection{Margin factor $k$}\label{sec:k}
-The policy is not brittle to its one tuning constant. Sweeping the margin factor
-$k$ from $1.0$ to $5.0$ leaves hazard at $0$ throughout and disruption low
-($4.5$--$20.2$~s of lost control), so any $k$ in a wide band gives the safe corner;
-$k=1.5$ is used elsewhere.
+\subsection{Robustness of the safety-time estimate}\label{sec:integrity}
+PST-aware is unaffected by zero-mean level-sensor noise up to $\sigma=100$~mm
+(hazard $0$, lost control $2.8$--$3.6$~s), because the predicted crossing time is
+insensitive to a modest level offset. An attacker that masks the manipulated
+control state in telemetry, so that the PLC appears to run its normal setpoints,
+degrades it to $11.0$~s of hazard: with a falsified control state the look-ahead
+predicts no hazard and the policy defers. The integrity gate removes this hazard
+($11.0\to0$~s) by distrusting a ``safe'' reported state when the measured level is
+near a limit. A stronger attacker that also falsifies the level reading defeats the
+gate: PST-aware then spends $66.0$~s in hazard, exactly as \pol{always-human},
+because with no visible urgency it defers every alert to the analyst. The policy
+thus fails toward the human rather than below the human baseline, but
+telemetry-only checks have a limit: defending against combined control-state and
+sensor spoofing requires an independent or authenticated measurement.
 
 \subsection{Live closed-loop validation}\label{sec:live}
-To check that the simulated physical behaviour holds on the real testbed, we ran
-the response engine live in the container network: it reads each PLC's telemetry
-over Modbus, computes the look-ahead PST on the live registers, applies the policy,
-and executes containment by writing the PLC block list and reverting the
-manipulated registers over Modbus. Table~\ref{tab:live} reports all three physical
-attacks run live under the always-human, confidence, and PST-aware engines. Under
-every attack the always-human engine drives the process into a hazard
-($20.0$--$66.5$~s; the forced pump-off drains the tank to empty). The confidence
-engine reproduces its simulated failure mode live: it lets the weakly-detected
-setpoint attack overflow the tank ($20.0$~s in hazard, level $978$~mm) while
-containing the high-confidence pump attacks in time ($0$~s). The PST-aware engine
-keeps a wide margin and never enters a hazard on any attack. The live runs
-reproduce the simulated ordering and confirm that the full
-detect--decide--block--revert loop operates end to end on the emulated process. As a live spot-check of the analyst-load sweep, raising the handling time to $\tau_h=360$~s makes the confidence engine's live hazard on the setpoint attack rise from $20.0$ to $180.5$~s -- the deferred attack is never contained before the run ends -- while PST-aware stays at $0$~s. The live magnitude is not directly comparable to the simulation's $105$~s (the live run spans a different, fixed horizon), but the direction is identical: analyst load sharply worsens the confidence policy and leaves PST-aware unaffected.
+To check the simulated behaviour on the real testbed, we ran the response engine
+live in the container network: it reads each PLC's telemetry over Modbus, computes
+the look-ahead PST on the live registers, applies the policy, and executes
+containment by writing the PLC block list and reverting the manipulated registers
+over Modbus. Table~\ref{tab:live} reports all three physical attacks under the
+\pol{always-human}, \pol{confidence} and PST-aware engines. Under every attack the
+\pol{always-human} engine drives the tank into a hazard ($20.0$--$66.5$~s; the
+forced pump-off drains it to empty). The \pol{confidence} engine reproduces its
+simulated failure live: it lets the weakly detected setpoint attack overflow the
+tank ($20.0$~s in hazard, level $978$~mm) while containing the high-confidence
+pump attacks in time. The PST-aware engine keeps a wide margin and never enters a
+hazard. As a live check of the load sweep, raising $\tau_h$ to $360$~s increases
+the \pol{confidence} engine's hazard on the setpoint attack from $20.0$ to
+$180.5$~s (the deferred attack is never contained before the run ends), while
+PST-aware stays at $0$~s. The live runs are shorter than the simulated $600$~s
+horizon, so their magnitudes are not directly comparable to the simulation
+($96.3$ and $343.8$~s for this attack at $\tau_h=120$ and $360$~s), but the
+direction and the ordering of the policies are the same, and the full
+detect--decide--block--revert loop operates end to end.
 
-\begin{table}[t]\centering
-\caption{Live closed-loop runs on the containerised testbed. Hazard is level
-$\ge 950$~mm (overflow) or $\le 100$~mm (supply loss); the extreme level is the
-maximum for fill attacks and the minimum for the drain attack (pump-off). One live
-run per cell; the containerised process is deterministic given the scenario.}
+\begin{table}[t]\centering\small
+\caption{Live closed-loop runs on the containerised testbed (tank). Hazard is a
+level $\ge 950$~mm or $\le 100$~mm; the extreme level is the maximum for the fill
+attacks and the minimum for pump-off. One live run per cell; a repeated run of the
+setpoint/\pol{confidence} cell gave $19.5$~s instead of $20.0$~s of hazard.}
 \label{tab:live}
 \begin{tabular}{llrr}
 \toprule
 Attack & Policy & Hazard (s) & Extreme level (mm) \\
 \midrule
-setpoint & always-human & 20.0 & 979 \\
-setpoint & confidence   & 20.0 & 978 \\
-setpoint & pst-aware    & 0.0  & 700 \\
-pump-on  & always-human & 22.5 & 984 \\
-pump-on  & confidence   & 0.0  & 699 \\
-pump-on  & pst-aware    & 0.0  & 700 \\
-pump-off & always-human & 66.5 & 0 \\
-pump-off & confidence   & 0.0  & 401 \\
-pump-off & pst-aware    & 0.0  & 400 \\
+setpoint & \pol{always-human} & 20.0 & 979 \\
+setpoint & \pol{confidence}   & 20.0 & 978 \\
+setpoint & PST-aware          & 0.0  & 700 \\
+pump-on  & \pol{always-human} & 22.5 & 984 \\
+pump-on  & \pol{confidence}   & 0.0  & 699 \\
+pump-on  & PST-aware          & 0.0  & 700 \\
+pump-off & \pol{always-human} & 66.5 & 0 \\
+pump-off & \pol{confidence}   & 0.0  & 401 \\
+pump-off & PST-aware          & 0.0  & 400 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{Ablation: the look-ahead PST is necessary}\label{sec:ablation}
-Replacing the look-ahead with an instantaneous-rate PST estimate collapses the
-policy to always-auto behaviour ($\approx120$--$126$~s lost control, $\approx1.3$
-false containments across the stealth sweep; Fig.~\ref{fig:ablation}). Under
-hysteresis the instantaneous rate is never zero (the pump is filling or idle), so
-the estimate reports a short PST even in safe operation and the policy
-over-contains. The look-ahead, projecting the control state forward, reports a
-long PST for in-band operation.
-
-\begin{figure}[t]\centering
-\includegraphics[width=0.7\linewidth]{figures/pst_ablation.png}
-\caption{Ablation: an instantaneous-rate PST makes the policy over-contain
-(always-auto-level disruption); the model-based look-ahead avoids this.}
-\label{fig:ablation}
-\end{figure}
-
-\subsection{Telemetry integrity and spoofing}\label{sec:integrity}
-PST-aware is unaffected by zero-mean level-sensor noise up to $\sigma=100$~mm
-(hazard $0$, lost control $4.5$~s), because the look-ahead crossing time is
-insensitive to a modest level offset. A state-spoofing attacker that masks the
-manipulated setpoint in telemetry degrades it (hazard $1.4$~s, lost control
-$26$~s): with a falsified control state the look-ahead under-estimates urgency.
-The integrity gate of Section~\ref{sec:method} removes this (hazard $1.4\to0$~s)
-by distrusting a ``safe'' reported state when the measured level is near a hazard
-and falling back to the observed trend. A \emph{stronger} attacker that also
-spoofs the level reading defeats the gate (hazard $2.0$~s), because the plausibility
-check then sees a benign level too. The honest conclusion is that telemetry-only
-checks have a limit: defending against combined control-state and sensor spoofing
-requires an independent or authenticated measurement, which the gate cannot
-synthesise.
-
-\subsection{Statistical significance}\label{sec:sig}
-Across the $40$ seeds of the default configuration, the PST-aware advantages are
-significant with maximal effect size. Paired Wilcoxon signed-rank tests give
-$p\approx3.6\times10^{-8}$ for PST-aware vs.\ confidence on hazard (mean
-difference $-20.8$~s, $95\%$ CI $[-25.0,-17.6]$, Cliff's $\delta=-1.0$),
-$p\approx1.8\times10^{-12}$ for PST-aware vs.\ always-auto on lost control (mean
-difference $-122.8$~s, $\delta=-1.0$), and $p\approx2.4\times10^{-7}$ for
-PST-aware vs.\ capacity on lost control ($\delta=-0.85$). The differences are not
-sampling noise.
-
+%% ===========================================================================
 \section{Discussion and limitations}\label{sec:discussion}
-The evidence supports a narrow, honest claim. PST-aware deferral does not dominate
-a confidence threshold in every setting; where detection is strong and well
-calibrated and analysts are fast, simpler policies are close, and the learned
-detector of Section~\ref{sec:learneddet} makes this explicit. Its value is
-specifically where a scalar confidence cannot cope: attacks that are dangerous but
-weakly detected relative to the containment threshold, slow multi-stage
-manipulations, and analysts under load. There it keeps the process out of hazard
-without the blanket disruption of acting on every alert; the $c_{\text{hi}}$ sweep
-shows no threshold achieves the same, and a learned RL agent matches it only when
-given the PST feature. The result holds on a second, faster, nonlinear process and
-under a different detector family, and the gaps are statistically significant. The
-sharpest case is an attack whose traffic is identical to a legitimate operator
-action: no detector, hand-tuned or learned, can flag it, and only a physics-grounded
-trigger contains it (Section~\ref{sec:evading}) -- the clearest statement of why the
-response decision should rest on the process, not on detector confidence.
+The evidence supports a specific claim. PST-aware deferral does not dominate a
+confidence threshold in every setting: where detection is strong and well
+calibrated and analysts are fast, simpler policies are as good, as the learned
+detector shows. Its value lies where a scalar confidence cannot cope: attacks that
+are dangerous but weakly detected relative to the threshold, slow multi-stage
+manipulations under analyst load, analysts who are slow or err, and detector
+scores that shift away from what a learned policy was trained on. There it keeps
+the process out of hazard without the blanket disruption of acting on every
+alert; no threshold achieves the same. The result holds on a second, faster,
+nonlinear process and under a second detector family, and the gaps are
+statistically significant. The sharpest case is an attack whose traffic is
+identical to legitimate operation: no detector can flag it, and only the
+detector-independent monitor contains it. This is the clearest argument for
+grounding the response decision in the process rather than in detector
+confidence.
 
-Limitations remain. (i) The full detect--decide--respond loop is validated live for
-every physical attack and for both the confidence and PST-aware engines, and the analyst-load point is additionally spot-checked live (Table~\ref{tab:live}, Section~\ref{sec:live}); the remaining parameter sweeps are run in simulation with identical process code, so the simulation is the primary evidence for those and a full live sweep is future work.
-(ii) The two processes are still emulated digital twins, not hardware; validation
-on a physical rig would strengthen external validity further. (iii) The analyst is
-simulated: handling time is now variable and can err, but there is no
-human-subjects or trace-driven study. (iv) The learned detector and RL agent are
-trained on traffic from the same generators as evaluation; distribution shift to
-real traffic is untested. (v) The integrity gate defends against control-state
-spoofing but not against an attacker who also spoofs the level sensor, which needs
-an independent measurement. (vi) The physical-anomaly trigger assumes a faithful
-process model and trustworthy maintenance authentication; a mis-specified digital
-twin or a spoofed maintenance flag would mislead it, so it complements rather than
-replaces detection. Each is a concrete direction for future work, and the
-live parameter sweep and a hardware rig are our priority.
+From a human-centred perspective, the policy keeps analysts in charge of every
+alert that the process can afford to wait for ($90\%$ of decided alerts in our
+default runs) and explains every automatic action in physical terms. When
+analysts are slow, it does not let the queue determine safety: it automates only
+the alerts whose predicted time to hazard is shorter than the human response, and
+a long queue with no predicted hazard never triggers automation. When telemetry is
+fully falsified, it degrades to the human baseline rather than below it.
 
+Limitations remain. (i) The full detect--decide--respond loop is validated live
+for every physical attack and for a high-load point, but the parameter sweeps run
+in simulation with identical process code; a full live sweep is future work.
+(ii) Both processes are emulated, not hardware; validation on a physical rig would
+strengthen external validity. (iii) The analyst is simulated: handling time is
+variable and can err, but there is no human-subjects or trace-driven study.
+(iv) The detectors produce scores in narrow bands per traffic type, which is what
+lets the RL agent without PST fit them; a real detector's scores overlap more, and
+the learned detector and the RL agent are trained on traffic from the same
+generators as evaluation, so distribution shift to real plant traffic is
+untested. (v) The integrity gate defends against control-state spoofing but not
+against an attacker who also falsifies the level sensor, which needs an
+independent measurement. (vi) The physical-anomaly monitor and the maintenance
+exception assume a faithful process model and trustworthy maintenance
+authentication; a mis-specified model or a forged announcement would mislead
+them, so the monitor complements rather than replaces detection.
+(vii) Containing a compromised operator station costs that station's
+availability until review ($120$~s here); a deployment would need a fallback
+operator path. (viii) The processes have no separate safety instrumented system,
+which in a real plant would bound the consequence of many of these attacks.
+
+%% ===========================================================================
 \section{Conclusion}\label{sec:conclusion}
 We framed OT intrusion response as a deferral decision that must respect the
 process's remaining time to hazard, and proposed a policy that defers to a human
 while there is time and contains automatically when there is not, using a
-model-based process-safety-time look-ahead. On a reproducible emulated testbed
-driven by a real detector, the policy keeps the process out of hazard across
-attacker stealth, analyst load, confidence thresholds, a slow multi-stage attack,
-a second nonlinear process, a learned detector, and an attack whose traffic is
-indistinguishable from legitimate operation (caught only by a detector-independent
-physical-anomaly trigger), with little operational disruption and statistically
-significant margins; an ablation shows the look-ahead
-is essential, a learned RL agent confirms the PST signal is what matters, a graded
-action tier and a maintenance exception cut the cost of the policy's mistakes, and
-a robustness study bounds its reliance on telemetry integrity. The testbed,
-policies, and analysis are released.
+model-based look-ahead estimate of process safety time. On a reproducible
+emulated testbed driven by a real detector, the policy kept two processes out of
+hazard (within $0.2$~s on average for the faster one) across attacker stealth,
+analyst load and error, confidence thresholds and a slow multi-stage attack, with
+little operational disruption and statistically significant margins. A
+detector-independent monitor using the same rule contained an attack whose
+traffic was indistinguishable from legitimate operation. An ablation showed that
+the look-ahead is essential; an RL agent without the PST input failed when
+detector scores shifted, while with it the agent stayed safe; a graded action tier
+and a maintenance exception reduced the cost of the policy's mistakes; and a
+robustness study located its reliance on telemetry integrity. Future work will
+validate the policy on a hardware rig and with real analysts.
 
-\section*{Code and data availability}
-The testbed, policies, simulation and sweep harness, learned-detector and RL
-baselines, and analysis scripts, with instructions to reproduce every figure and
-table, are available at
-\url{https://github.com/bijoyfreelancer007-collab/pst-aware-ot-response}.
+%% ===========================================================================
+\section*{CRediT authorship contribution statement}
+\textbf{Bijoy K. Chowdhury:} Conceptualization, Methodology, Software, Validation,
+Formal analysis, Investigation, Data curation, Visualization, Writing -- original
+draft, Writing -- review \& editing.
 
-\section*{Declaration of generative AI use}
-During the preparation of this work the author used a generative AI assistant to
-help implement the testbed and analysis code and to draft and edit the
-manuscript. The author reviewed and verified all code, results, and text, and
-takes full responsibility for the content of the publication.
+\section*{Funding}
+This research did not receive any specific grant from funding agencies in the
+public, commercial, or not-for-profit sectors.
 
 \section*{Declaration of competing interest}
-The author declares no competing interests.
+The author declares that he has no known competing financial interests or
+personal relationships that could have appeared to influence the work reported in
+this paper.
+
+\section*{Declaration of generative AI and AI-assisted technologies in the manuscript preparation process}
+During the preparation of this work the author used Claude (Anthropic) in order
+to help draft and edit the manuscript text and to check language. After using this
+tool, the author reviewed and edited the content as needed and takes full
+responsibility for the content of the published article. The use of the same tool
+to help write the research code is described in Section~\ref{sec:setup}.
+
+\section*{Data availability}
+The testbed, policies, simulation and sweep harness, learned-detector and RL
+baselines, analysis scripts, all result files, and a script that regenerates every
+table and figure are available at
+\url{https://github.com/bijoyfreelancer007-collab/pst-aware-ot-response}.
 
 \bibliographystyle{elsarticle-num}
 \bibliography{refs}
